@@ -8,16 +8,20 @@ Researched 2026-12-20. Every statement carries one of three tags, and nothing un
 - **[U]** `unconfirmed (from memory)`. It may be right; no row may be marked `[ok]` on it until a source is read
   or a measurement against a real server is recorded in `sources.md`.
 
-**Headline finding:** `primarysource` serves no page about symbol stores, symbol servers, pointer files or SymStore
-(`msdocs` holds the PE and PDB pages only; `openspecs` holds no `[MS-CAB]`; searched 2026-12-20). The wire layout
-below is therefore mostly **[U]**. The integrity checks (PE debug directory, PDB binding key) are **[C]**.
+**Headline finding, corrected the same day.** The first pass of this file (searches at the start of 2026-12-20) found no
+symbol-store page in `primarysource` and tagged the layout **[U]**. A review later that day found that `msdocs` now serves
+`symbol-storage-format`, `symbol-store-folder-tree`, `http-symbol-stores`, `symbol-path`, `microsoft-public-symbols`,
+`microsoft-symbol-server-license-terms` and others (imported by the `ps-symbols` session; each was re-read on 2026-12-20
+for the rows promoted below). Rows marked **[C]** with `msdocs:symbol-*` refs come from those pages. What is still
+**[U]**: the id text for a PDB (GUID order and case), the `_` compressed-file naming, `pingme.txt`, the redirect and
+user-agent behaviour of the public server, RSDS layout, and portable PDBs. `openspecs` holds no `[MS-CAB]`.
 
 ## 1. Request layout
 
 | # | Statement | Tag |
 |---|---|---|
-| 1 | A symbol store is addressed `/<file name>/<id>/<file name>`; the file name appears twice, the id is a directory. | [U] |
-| 2 | The public server is `https://msdl.microsoft.com/download/symbols`; a client path is `srv*<cache>*<url>`; `srv*<url>` alone is uncached; `cache*<dir>;srv*<url>` caches to a named directory. | [W] `symbol-path` (updated_at 2025-11-07) |
+| 1 | A symbol store is a folder tree `<file name>/<id>/<file>`: a folder per file name, a folder per version under it, and the file (or a pointer) inside. The HTTP form is the same path. | [C] `msdocs:symbol-storage-format`, `msdocs:symbol-store-folder-tree` (updated_at 2025-07-18). That the file name is repeated as the last URL component is implied by the example paths, not stated as a rule. |
+| 2 | The public server is `https://msdl.microsoft.com/download/symbols`; a client path is `srv*<cache>*<url>`; `srv*<url>` alone is uncached; `cache*<dir>;srv*<url>` caches to a named directory. The public server supports TLS 1.2 or later for https. | [C] `msdocs:microsoft-public-symbols` (updated_at 2025-11-07), `msdocs:symbol-path` |
 | 3 | An HTTP symbol store is read-only, is served as static files with MIME type `application/octet-stream`, and cannot be a downstream store in a chain. | [W] `http-symbol-stores` (2025-07-18) |
 | 4 | Microsoft ships a caching proxy for self-hosted stores (SymProxy, an IIS ISAPI filter) that fetches from "preconfigured upstream symbol stores" and caches locally. This is prior art, not Microsoft's policy on the public server. | [W] `http-symbol-stores` |
 | 5 | Client-side local search order for a directory `C:\Dir1`: `C:\Dir1\symbols\dll`, then `C:\Dir1\dll`, then `C:\Dir1`. symkit does not implement this order; it is recorded to keep the store layout from being confused with it. | [W] `symbol-path` |
@@ -28,7 +32,7 @@ below is therefore mostly **[U]**. The integrity checks (PE debug directory, PDB
 |---|---|---|
 | 6 | PDB id = the PDB's GUID as 32 hex digits, uppercase, no dashes, followed by the age in hex with no padding. | [U] |
 | 7 | The GUID text is the in-memory field order of a Windows GUID (a 4-byte, two 2-byte, then 8 single bytes), so the first three groups are byte-swapped relative to the on-disk byte order of a PDB's `unique_guid` read as 16 plain bytes. The conversion is a test row, not a comment. | [U]; the field is [C] below |
-| 8 | PE image id = `TimeDateStamp` as 8 hex digits, zero-padded, uppercase, followed by `SizeOfImage` in hex, unpadded (lowercase in the examples remembered). | [U] |
+| 8 | PE image id = `TimeDateStamp` as 8 hex digits followed by `SizeOfImage` in hex, unpadded. The documented example folders are lowercase (`37cdb03962040`, `37a8f40e2`: stamp `37a8f40e`, size `2`), so unpadded size is shown; the case a client sends and the server accepts is not stated. | [C] shape from `msdocs:symbol-storage-format` examples; padding and case rules [U] |
 | 9 | `TimeDateStamp` is a field of the COFF file header and `SizeOfImage` of the optional-header Windows-specific fields. | [C] `msdocs:pe-format§coff-file-header-object-and-image`, `§optional-header-windows-specific-fields-image-only` |
 | 10 | A reproducible-build image (debug type 16) fills date/time fields with a hash of the content, so the stamp is not a time. The id is still formed from the header fields as stored. | [C] `msdocs:pe-format§debug-type` |
 
@@ -43,8 +47,8 @@ on the store (a Windows file system is case-insensitive; Linux is not). The cano
 | 11 | A store may hold `file.pd_`, `file.dl_`, `file.ex_`, `file.sy_` (the last character of the extension replaced by `_`) instead of the file; a client asks for the real name first and the `_` name second. | [U] |
 | 12 | The `_` file is a Microsoft Cabinet containing the one original file. | [U] |
 | 13 | The cabinet container is the 1997 "Microsoft Cabinet Format" chapter; there is no current `[MS-CAB]` document, and the `[MS-OXPROTLP]` listing calls it archived. MSZIP is `[MS-MCI]`. The workspace reader is `cabread` (`members`, `member`, `MAX_MEMBER_SIZE`), which cites those pages itself. | [C] `openspecs` search 2026-12-20 finds `[MS-OXPROTLP]` and `[MS-MERX]` mentions only; `cabread/docs/sources.md` |
-| 14 | `file.ptr` is a small text file naming where the real file lives (a path, a UNC share or a URL), served in place of the file. | [U] |
-| 15 | `000Admin` holds `server.txt`, `history.txt` and `refs.ptr`; `index2.txt` marks a two-tier store; `pingme.txt` at the root answers "is this a symbol store". | [U] |
+| 14 | `file.ptr` is a text file in the version folder holding the path of the real file (the example is a UNC path); with no file of the name present, the debugger looks for the file at that path. `refs.ptr` lists the transactions that added the entry and is used only by SymStore, never by the debugger. | [C] `msdocs:symbol-storage-format` |
+| 15 | `index2.txt` in the store root marks a two-tier layout: the first two letters of the file name are an intermediate folder (`nt/ntdll.dll/...`); the file's content is of no importance. A folder `000Admin` in the root is required by `convertstore.exe` for locking. `server.txt` and `history.txt` in `000Admin` and `pingme.txt` at the root are not confirmed by what was read. | [C] `msdocs:symbol-store-folder-tree`; `msdocs:symstore-transactions` lists the `000admin` files (not re-read here); `pingme.txt` [U] |
 
 **symkit policy:** a `.ptr` is never followed. It is read, validated as text of at most 1 KiB, and either mapped to a
 store-relative path under an allow-list or refused. Following a pointer to a UNC path or a URL is an SSRF and a
@@ -56,8 +60,8 @@ The HTTP rows are **[C]** from the RFCs; which of them Microsoft's server actual
 
 | # | Statement | Tag |
 |---|---|---|
-| 16 | `HEAD` is `GET` without content, the same header fields. | [C] RFC 9110 §9.3.2 |
-| 17 | A server that supports ranges may ignore a `Range` header field; a 206 carries `Content-Range`. symkit serves single byte ranges from a file it holds and ignores `Range` otherwise. | [C] RFC 9110 §14.2 (the 206 section number is [U]) |
+| 16 | `HEAD` is `GET` without content: the server MUST NOT send content and SHOULD send the same header fields, and MAY omit fields only known while generating content. | [C] RFC 9110 §9.3.2 |
+| 17 | A server that supports ranges may ignore a `Range` header field; a 206 carries `Content-Range`. symkit serves single byte ranges from a file it holds and ignores `Range` otherwise. | [C] RFC 9110 §14.2, §15.3.7 (206, confirmed by review 2026-12-20); `Content-Range` is defined in §14.4 |
 | 18 | `404` says the origin found no current representation; it carries no promise of permanence. symkit's negative cache is its own TTL, not a claim about the origin. | [C] RFC 9110 §15.5.5 |
 | 19 | Redirection is a 3xx with `Location`; 302 is "Found". A 404 is heuristically cacheable; heuristic freshness is a cache's own choice. | [C] RFC 9110 §15.4; RFC 9111 §4.2.2 |
 | 20 | The public server answers 302 to a storage host for a file it has; the storage host's name is not stable. | [U] |
@@ -96,8 +100,24 @@ reader (page map, stream directory, stream 1) with bounds checks on every count,
 
 ## 7. Terms of use
 
-Not read. The two pages most likely to hold them (`microsoft-public-symbols`, `symbol-stores-and-symbol-servers` on
-Microsoft Learn) could not be fetched on 2026-12-20 (the fetch tool refused the URL), and `primarysource` holds neither.
-The two pages that were read (`http-symbol-stores`, `symbol-path`) contain no terms, no rate limit and no statement about
-caching or redistributing the public server's files. **No statement about what Microsoft permits is recorded here.**
-`ROADMAP.md` carries this as an owner-decision row (`own.terms`) that blocks every row that contacts `msdl.microsoft.com`.
+Read on 2026-12-20 from `msdocs:microsoft-symbol-server-license-terms` ("Microsoft Public Symbol Server - License Terms",
+last updated June 2022 in the text, `updated_at` 2024-03-18) and `msdocs:microsoft-public-symbols`. Paraphrased, not quoted;
+**this is a reading for planning, not legal advice, and the owner's decision is `own.terms`.**
+
+- Using the server accepts the terms, including when it is reached through any tool or service.
+- Section 1: the Symbol Items (symbols, binaries and executables the server provides) may be downloaded and copied in any
+  number, **including deployment within the user's internal corporate network**, solely for performance, security or
+  functional debugging and testing of the user's software as used with Microsoft software, or as Microsoft otherwise
+  authorises.
+- Section 5: the user may not share, publish, rent or lease the Symbol Items or provide them as stand-alone offerings for
+  others to use; may not reverse engineer except as necessary for the debugging purpose in section 1 (or as otherwise
+  authorised); may not remove Microsoft notices.
+- Section 2: the server may collect data about the user and their use; opt-out is partial.
+- `microsoft-public-symbols` says not to use the resources without authorisation, and that the public server supports TLS
+  1.2 or later. It states no rate limit and no ban on caching: it recommends a local downstream store.
+
+**Consequences recorded for the design** (the owner decides): a loopback or internal cache for one's own debugging fits the
+wording of section 1; a cache or mirror served to others, published, or offered as a service does not. symkit therefore
+binds loopback by default, has no public-mirror mode, and ships the msdl upstream disabled until `own.terms` is answered.
+The terms do not say whether reverse-engineering analysis of Microsoft binaries (the `hvworker` work) is "debugging and
+testing of your software as used with Microsoft software"; that question is the owner's, not this file's.
