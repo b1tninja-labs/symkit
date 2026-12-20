@@ -25,6 +25,8 @@ recorded in `docs/sources.md`. Do not fill the gap from memory.
   `D:\temp\claude\s\783438191693\scratchpad\symcache`, and never contact `msdl.microsoft.com` until `own.terms` is
   answered in `ROADMAP.md`.
 - Test buffers are synthesised. Do not vendor a Microsoft PDB or binary.
+- Changes asked of a sibling library must be reusable features for its other users, never symkit-only ones (owner,
+  2026-12-20). If a need is only ours, it is written here.
 - No third-party dependency; a sibling crate by path needs a line in `ROADMAP.md` first.
 
 ## Invariants
