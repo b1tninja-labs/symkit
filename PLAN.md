@@ -25,6 +25,8 @@ non-goals table in [ROADMAP.md](ROADMAP.md).
    Planned crates, each created when its first row lands: `symkit` (sans-I/O core), `symkit-net` (sockets), `symkit-mcp`,
    `symkit-cli`, `symkit-py`. Sibling candidates, none decided: `pekit` (PE), `tlskit` and `certpath` (upstream https),
    `httpkit`, `cryptokit` (SHA-256), and a Rust port of `cabread`.
+   The owner's direction (2026-12-20) is to reuse these where they fit, and to generate a new projecthub shell in its own
+   session when none does (a cabinet reader; a `pdbkit` once a real PDB has been examined).
 2. **MCP first in design, HTTP first in build order**: M1 codecs, M2 store, M3 HTTP, M4 MCP, then the upstream (M5). The
    upstream comes after MCP so that the MCP surface and every security row are exercised offline against local indexes,
    and so that nothing contacts Microsoft before the terms are read.
@@ -55,5 +57,5 @@ Each milestone is accepted by its rows turning `[ok]` with a named test, per [RO
 
 ## Open owner decisions
 
-Section 5 of [ROADMAP.md](ROADMAP.md) (nineteen `own.*` rows; the ones that shape the design are `own.terms`, `own.name`,
+Section 5 of [ROADMAP.md](ROADMAP.md) (twenty `own.*` rows; the ones that shape the design are `own.terms`, `own.name`,
 `own.pybind`, `own.tls`, `own.json`, `own.cab`, `own.pe-reuse`, `own.mcp-rev`). None is answered here.

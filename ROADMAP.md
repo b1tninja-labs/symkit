@@ -118,12 +118,12 @@ Owner decisions. They are listed, not answered. Each blocks the rows named.
 | `own.terms` | May a published symkit, or this operator, contact `msdl.microsoft.com` at all, and with what limits (rate, volume, redistribution of a cache)? The terms were not read (`docs/protocol.md` section 7). | every `up.*` row; the `msdl` upstream stays disabled |
 | `own.name` | `symkit` is taken on crates.io (0.6.1, measured 2026-12-20) and free on PyPI and GitHub. The repository and workspace are `symkit`; the crates would be `symkit-*` (free on crates.io 2026-12-20: `symkit-core`, `-proto`, `-pdb`, `-mcp`, `-server`, `-py`, `-store`) and `publish = false` until decided. Rename the facade crate, or publish only the `symkit-*` crates? | publication |
 | `own.pybind` | A PyO3 binding (`symkit-py`, maturin, abi3) published to PyPI: which name (`symkit` is free on PyPI) and how much of the API. | `int.python` |
-| `own.tls` | The upstream is https. First-party `tlskit` and `certpath` are the siblings; whether either serves a client of this kind was not checked. Depend on them, on a third-party TLS crate, or defer upstream support? | `up.client`, M5 |
-| `own.json` | A first-party JSON codec (assumed, matching the no-third-party rule) or `serde_json`? | `mcp.framing` |
-| `own.cab` | A Rust cabinet reader (MSZIP and LZX) is needed for the compressed `_` files; the workspace's reader is the Python `cabread`. Port it, bind it, or skip compressed variants at first? | `resolve.compressed` |
-| `own.pe-reuse` | Depend on `pekit` (Rust PE reader) for the debug directory, or keep a minimal reader in `symkit`? | `pe.*` |
+| `own.tls` | The upstream is https. First-party `tlskit` and `certpath` are the siblings; whether either serves a client of this kind was not checked. **Owner direction 2026-12-20: reuse our own libraries where possible;** so depend on `tlskit` and `certpath` once a fit check (client role, trust decision) passes, else defer upstream support. | `up.client`, M5 |
+| `own.json` | A first-party JSON codec (assumed, matching the no-third-party rule and the reuse direction: check the siblings, e.g. `hyperward-rs`, `mxkit`, before writing one) or `serde_json`? | `mcp.framing` |
+| `own.cab` | A Rust cabinet reader (MSZIP and LZX) is needed for the compressed `_` files; the workspace's reader is the Python `cabread`. **Owner direction 2026-12-20: reuse, and generate a new projecthub shell (its own session) when no sibling fits:** a Rust cabinet reader would be a new `cabkit`-style project (port of `cabread`), started when `resolve.compressed` is reached. | `resolve.compressed` |
+| `own.pe-reuse` | **Owner direction 2026-12-20: reuse.** Depend on `pekit` for the debug directory unless a fit check finds it lacks the debug directory or RSDS; then extend `pekit` rather than fork. | `pe.*` |
 | `own.mcp-rev` | Which MCP specification revision to target (none is served by `primarysource`). | `mcp.*` |
-| `own.http-base` | Hand-written blocking HTTP/1.1 here, or build on the sibling `httpkit`? | `http.*` |
+| `own.http-base` | **Owner direction 2026-12-20: reuse;** build on `httpkit` unless a fit check fails. | `http.*` |
 | `own.ghidra-layout` | One-tier or two-tier cache layout, and whether `000Admin` content is written. | `store.path-build`, `int.ghidra` |
 | `own.redirect-base` | Is redirect mode wanted at all, and what is the base URL? | `http.redirect-mode` |
 | `own.neg-ttl` | Negative TTL (1 hour then 24 hours proposed) and the 20 GiB size cap. | `store.negative`, `store.evict` |
@@ -133,6 +133,7 @@ Owner decisions. They are listed, not answered. Each blocks the rows named.
 | `own.config` | A first-party TOML subset reader, or flags only. | M3 |
 | `own.cache-root` | Does symkit's cache share a root with the existing `symcache`, or stay separate? (Proposed: separate; the existing cache is read through a local index.) | M2 |
 | `own.tier` | Tier and wave: untiered and unsequenced, like the other Rust lab crates, until the owner sequences it. | `docs/plan.md` |
+| `own.pdbkit` | **Owner direction 2026-12-20:** once a real PDB has been downloaded and examined, decide whether the MSF and PDB stream reading outgrows `symkit` and becomes its own project (a `pdbkit`, generated with `projecthub shells rust new` in its own session). Until then `pdb.*` rows stay in `symkit`. | `pdb.*` |
 | `own.publish` | Publish at all, or stay a private repository? | publication |
 
 ## Publication checklist
