@@ -53,6 +53,7 @@ Each milestone is accepted by its rows turning `[ok]` with a named test, per [RO
 | [docs/architecture.md](docs/architecture.md) | layers, lookup order, on-disk layout, concurrency, cache policy, threat model |
 | [docs/sources.md](docs/sources.md) | what was read, where, and what was not found |
 | [docs/rfc-map.md](docs/rfc-map.md) | RFC statuses |
+| [docs/siblings.md](docs/siblings.md) | fit checks of the sibling libraries to reuse |
 | [docs/layout.md](docs/layout.md) | crate layout, with the planned crates |
 
 ## Open owner decisions
