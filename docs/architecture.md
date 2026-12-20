@@ -47,8 +47,9 @@ For a request `(file, id)` after validation and canonicalisation:
 
 1. **Negative cache** hit and not expired: answer 404 now (`source: negative-cache`). Skipped when the request is a
    `fetch_symbols` with `refresh: true`.
-2. **Local indexes**, in configured order. A hit is re-verified against its binding key if the file's size or mtime
-   changed since indexing; a stale entry is dropped and the search continues.
+2. **Local indexes**, in configured order. A hit is re-verified against its binding key on first use after the process
+   starts (the file is opened and the key re-read), and again whenever its size or mtime changed; size and mtime alone are
+   never trusted, since a same-size swap leaves both plausible. A stale entry is dropped and the search continues.
 3. **Cache** (the two-tier store under the cache root). Verified on write; trusted on read, with a periodic scrub.
 4. **Upstreams**, in configured order, only if enabled and only through the single-flight gate (section 5). On success:
    expand if compressed, verify, write atomically, answer. On a 404 from every upstream: record a negative entry.
@@ -93,6 +94,10 @@ truth, and `symkit cache fsck` rebuilds the rest from the tree.
 - Download into `.tmp/<random>`, `flush` + `File::sync_all`, verify, then `std::fs::rename` into place. Verification happens on the
   temp file, so a reader never sees a partial or unverified file at a final path.
 - If the destination exists and is verified, the temp file is discarded (first writer wins; both are the same key).
+- Disk and bomb limits: a free-space check before a fetch starts and a quota on `.tmp/`; for a compressed (`_`) file the
+  expansion is capped by an output-size limit and an expansion-ratio limit, and expansion happens into `.tmp/` under the
+  same quota; `.rejected/` has a size cap as well as the 7-day expiry. The 2 GiB cap times 4 fetches in flight bounds the
+  worst case of plain files.
 - Verification: size cap (default 2 GiB; the cap is checked against `Content-Length` and against bytes actually read, as a
   server may lie); MSF magic; PDBI GUID and age equal to the requested id (`protocol.md` rows 26 to 28). A file that
   passes the magic but fails the binding key moves to `.rejected/` and counts against the upstream's health.
@@ -105,7 +110,7 @@ truth, and `symkit cache fsck` rebuilds the rest from the tree.
 ## 5. Concurrency
 
 - One process. A fixed worker pool of OS threads (default 8) serves connections; the eviction sweeper is one more thread.
-- **Single flight**: a map from canonical key to a future. The first miss for a key starts the fetch; later requests for
+- **Single flight**: a map from canonical key to a shared in-flight record (a mutex-guarded slot and a condition variable; the engine is blocking threads, not async futures). The first miss for a key starts the fetch; later requests for
   the same key await the same future, so a build farm asking for one PDB sixty times sends one upstream request. A
   failed fetch resolves every waiter with the same outcome and is removed from the map; a cancelled waiter does not
   cancel the fetch unless it was the last waiter.
@@ -141,7 +146,7 @@ standing with the upstream; the model's context (prompt-injection surface).
 | Zip-slip / name confusion | A cabinet member whose name is a path | The member name is ignored; bytes are stored under the requested name | `sec.cab` |
 | Prompt injection through data | A PDB path or upstream header text placed in a tool result | Data only in typed fields; no echo of upstream text into descriptions; lengths capped | `sec.inject` |
 | Credential leak | NTLM or tokens sent to a pointer target; the owner's address in a request | No `.ptr` following; no credentials on upstream requests; a generic user agent; the operator's identity is never put in a header | `sec.creds` |
-| Information disclosure through errors | Absolute paths in errors | Errors carry store-relative paths only | `sec.errors` |
+| Information disclosure through errors | Absolute paths in errors | Errors carry store-relative paths only (operator-configured roots excepted, `mcp.md` section 2 rule 5) | `sec.errors` |
 | Terms-of-service breach | Bulk mirroring of the public server | Per-upstream rate limit, a request budget per day, no enumeration endpoint, `own.terms` gate | `own.terms` |
 
 Out of scope: a malicious local user (the cache directory is as trustworthy as its permissions), TLS interception on
