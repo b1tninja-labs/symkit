@@ -164,10 +164,13 @@ first-party subset reader or replaced by flags only (`own.config`). Sketch:
 [store]        cache = "D:/symcache"   cache_max_bytes = 21474836480
 [[index]]      name = "private"        root = "D:/build/symbols"
 [[upstream]]   name = "msdl"           base = "https://msdl.microsoft.com/download/symbols"
-               hosts = ["msdl.microsoft.com"]   user_agent = "Microsoft-Symbol-Server/10.0.0.0"   enabled = false
+               hosts = ["msdl.microsoft.com"]   user_agent = "symkit/0.1.0"   enabled = false
 [mcp]          allow_read = ["D:/build", "D:/targets"]   read_only = false
 ```
 
-The `msdl` upstream ships **disabled** until the terms question is answered. The owner's existing cache
+The `msdl` upstream is **off** unless `--upstream msdl` is passed, and only flags configure it (`--ca-bundle`,
+`--redirect-host`); no TOML file is read yet. Built 2026-12-21 and different from sections 4 and 5: there is no
+free-space check, eviction sweeper or worker pool (a thread per connection, up to a cap), only PDBs are fetched and no
+`_` variant is expanded, and certificate revocation is not checked. The owner's existing cache
 (`D:\temp\claude\s\783438191693\scratchpad\symcache`, filled by another agent) is not configured by default and is never
 written to; pointing a local index at it is a read-only operation.

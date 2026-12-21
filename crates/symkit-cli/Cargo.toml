@@ -13,6 +13,7 @@ path = "src/main.rs"
 doc = false # the binary shares its name with the `symkit` library
 
 [dependencies]
+symkit = { path = "../symkit" }
 symkit-mcp = { path = "../symkit-mcp" }
 symkit-net = { path = "../symkit-net" }
 

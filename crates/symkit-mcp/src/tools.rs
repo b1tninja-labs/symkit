@@ -10,7 +10,9 @@ use jsoncore::{EncodeOptions, Value};
 use symkit::key::{FileName, SymbolId, SymbolKey};
 use symkit::pdb::{self, PdbError, PdbKeyReader};
 use symkit::pe;
-use symkit::resolver::{Answer, Cache, Check, Found, Index, Resolver, Source};
+use symkit::resolver::{
+    Answer, Budget, Cache, Check, FetchError, Found, Index, Resolver, Source, Upstream,
+};
 use symkit::store::{
     Config as StoreConfig, EvictRequest, LocalIndex, ScanOptions, Store, StoreError, SystemClock,
     sha256_hex,
@@ -201,21 +203,106 @@ impl Cache for Offline {
     }
 }
 
-fn resolve(server: &mut Server, key: &SymbolKey, refresh: bool) -> Answer {
+/// What one fetch call may still spend on the upstream.
+struct Spend {
+    deadline: std::time::Instant,
+    bytes_left: u64,
+    requests_before: u64,
+    fetched: u64,
+}
+
+/// The upstream the fetch tools may ask now.
+fn upstream(server: &Server) -> Option<Arc<dyn symkit::resolver::SharedUpstream>> {
+    // Fetching writes the cache.
+    server
+        .config
+        .upstream
+        .clone()
+        .filter(|_| !server.config.read_only)
+}
+
+fn spend(server: &Server) -> Spend {
+    let budget = Budget::new(server.config.fetch_timeout, server.config.fetch_max_bytes);
+    Spend {
+        deadline: budget.deadline,
+        bytes_left: budget.max_bytes,
+        requests_before: upstream(server).map_or(0, |u| u.requests()),
+        fetched: 0,
+    }
+}
+
+/// Offline, or through the upstream within what `spend` has left.
+fn resolve_spending(
+    server: &mut Server,
+    key: &SymbolKey,
+    refresh: bool,
+    spend: Option<&mut Spend>,
+) -> Answer {
     let indexes = server
         .indexes
         .iter()
         .map(|r| Box::new(Shared(Arc::clone(&r.index))) as Box<dyn Index>)
         .collect();
     let cache = Box::new(Offline(Arc::clone(&server.store)));
-    let resolver = Resolver::new(indexes, cache, Vec::new(), Box::new(SystemClock));
+    let upstreams = spend
+        .as_ref()
+        .and_then(|_| upstream(server))
+        .map(|u| Box::new(u) as Box<dyn Upstream>)
+        .into_iter()
+        .collect();
+    let mut resolver = Resolver::new(indexes, cache, upstreams, Box::new(SystemClock))
+        .with_flights(Arc::clone(&server.flights));
+    if let Some(spend) = &spend {
+        resolver = resolver.with_budget(Budget {
+            deadline: spend.deadline,
+            max_bytes: spend.bytes_left,
+        });
+    }
     let answer = resolver.resolve(key, refresh);
+    if let (Some(spend), Source::Upstream, Some(found)) =
+        (spend, answer.provenance.source, &answer.found)
+    {
+        spend.bytes_left = spend.bytes_left.saturating_sub(found.size);
+        spend.fetched = spend.fetched.saturating_add(found.size);
+    }
     if answer.found.is_some() {
         server.hits += 1;
     } else {
         server.misses += 1;
     }
     answer
+}
+
+fn resolve(server: &mut Server, key: &SymbolKey, refresh: bool) -> Answer {
+    resolve_spending(server, key, refresh, None)
+}
+
+/// The `error` of a record whose upstream did not deliver.
+fn fetch_failure(why: FetchError) -> Value {
+    let (code, message) = match why {
+        FetchError::Failed => (
+            "E_UPSTREAM_FAILED",
+            "the upstream could not be reached or did not answer properly",
+        ),
+        FetchError::RateLimited(_) => ("E_RATE_LIMITED", "the upstream is rate limited"),
+        FetchError::TooLarge => (
+            "E_TOO_LARGE",
+            "the file is larger than the size cap or the remaining byte budget",
+        ),
+        FetchError::Rejected => (
+            "E_INTEGRITY",
+            "the upstream content failed verification and was quarantined",
+        ),
+    };
+    let mut out = failure(&fail(code, message));
+    if let FetchError::RateLimited(wait) = why {
+        push(
+            &mut out,
+            "retry_after_s",
+            int(wait.as_secs().saturating_add(1)),
+        );
+    }
+    out
 }
 
 /// The `symbolRecord` of one answer. `matched` adds the check that the key came from the binary's `CodeView` record.
@@ -265,6 +352,9 @@ fn record(key: &SymbolKey, answer: Answer, matched: bool) -> Value {
         ("found", Value::Bool(answer.found.is_some())),
         ("provenance", provenance),
     ]);
+    if let Some(why) = answer.failure {
+        push(&mut out, "error", fetch_failure(why));
+    }
     if let Some(found) = answer.found {
         if let Some(relpath) = &found.relpath {
             push(&mut out, "relpath", outside(relpath, 1024));
@@ -498,7 +588,8 @@ fn find_pdb_for_binary(server: &mut Server, args: &Value) -> Result<Value, Fail>
     let (data, file) = binary_argument(server, args)?;
     let key = pdb_key(&data)?;
     let pe = describe(&data)?;
-    let answer = resolve(server, &key, false);
+    let mut spent = spend(server);
+    let answer = resolve_spending(server, &key, false, fetch.then_some(&mut spent));
     let missing = answer.found.is_none();
     let mut out = obj([("pdb", record(&key, answer, true))]);
     if also_image {
@@ -515,7 +606,11 @@ fn find_pdb_for_binary(server: &mut Server, args: &Value) -> Result<Value, Fail>
     }
     push(&mut out, "pe", pe);
     if fetch && missing {
-        push(&mut out, "upstream_disabled", Value::Bool(true));
+        push(
+            &mut out,
+            "upstream_disabled",
+            Value::Bool(upstream(server).is_none()),
+        );
     }
     Ok(out)
 }
@@ -562,23 +657,28 @@ fn fetch_symbols(server: &mut Server, args: &Value) -> Result<Value, Fail> {
             Err(e) => errors.push(obj([("binary", count(position)), ("error", failure(&e))])),
         }
     }
+    let mut spent = spend(server);
     let results: Vec<Value> = keys
         .iter()
         .map(|(key, matched)| {
-            let answer = resolve(server, key, refresh);
+            let answer = resolve_spending(server, key, refresh, Some(&mut spent));
             record(key, answer, *matched)
         })
         .collect();
+    let requests = upstream(server).map_or(0, |u| u.requests());
     let budget = obj([
         ("requested", count(results.len())),
-        ("network", int(0)),
-        ("bytes", int(0)),
+        (
+            "network",
+            int(requests.saturating_sub(spent.requests_before)),
+        ),
+        ("bytes", int(spent.fetched)),
     ]);
     Ok(obj([
         ("results", Value::Array(results)),
         ("errors", Value::Array(errors)),
         ("budget", budget),
-        ("upstream_disabled", Value::Bool(true)),
+        ("upstream_disabled", Value::Bool(upstream(server).is_none())),
     ]))
 }
 
@@ -767,25 +867,26 @@ fn local_index_remove(server: &mut Server, args: &Value) -> Result<Value, Fail> 
 }
 
 pub(crate) fn upstreams(server: &Server) -> Value {
-    let upstream = |u: &crate::UpstreamConfig| {
+    let active = upstream(server);
+    let entry = |u: &crate::UpstreamConfig| {
+        let enabled = active.as_ref().filter(|a| a.name() == u.name);
         obj([
             ("name", outside(&u.name, 64)),
             ("host", outside(&u.host, 253)),
-            ("enabled", Value::Bool(false)),
+            ("enabled", Value::Bool(enabled.is_some())),
             ("user_agent", outside(&u.user_agent, 200)),
-            ("requests", int(0)),
-            ("negative_cached", int(0)),
+            ("requests", int(enabled.map_or(0, Upstream::requests))),
         ])
     };
-    let upstreams = server.config.upstreams.iter().take(MAX_LIST).map(upstream);
+    let listed = server.config.upstreams.iter().take(MAX_LIST).map(entry);
     obj([
-        ("upstreams", Value::Array(upstreams.collect())),
-        ("upstream_disabled", Value::Bool(true)),
+        ("upstreams", Value::Array(listed.collect())),
+        ("upstream_disabled", Value::Bool(active.is_none())),
     ])
 }
 
 fn upstream_status(server: &Server, args: &Value) -> Result<Value, Fail> {
-    // There is nothing to probe: every upstream is disabled and no client exists.
+    // No probe is made: asking the status never contacts a host.
     boolean(args, "probe", false)?;
     Ok(upstreams(server))
 }

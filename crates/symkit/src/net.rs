@@ -367,15 +367,62 @@ fn check_path(path_and_query: &str) -> Result<(), UrlError> {
     Ok(())
 }
 
+/// One allow-list entry's host.
+#[derive(Debug, Clone)]
+enum Allowed {
+    Exact(Host),
+    /// A name with one run of digits between two fixed parts, for a numbered set of storage hosts.
+    Numbered(String, String),
+}
+
+impl Allowed {
+    /// `#` in an entry stands for the digits. It must be in the first label, which needs a fixed start, and at least
+    /// two whole labels must follow that label.
+    fn parse(entry: &str) -> Option<(Self, u16)> {
+        let Some((before, after)) = entry.split_once('#') else {
+            let (host, port) = parse_authority(entry)?;
+            return Some((Self::Exact(host), port.unwrap_or(443)));
+        };
+        let (host, port) = parse_authority(&format!("{before}0{after}"))?;
+        let Host::Name(name) = host else {
+            return None;
+        };
+        let digit = before.len();
+        if before.is_empty() || before.contains('.') || after.contains('#') {
+            return None;
+        }
+        let (start, end) = (name.get(..digit)?, name.get(digit + 1..)?);
+        (end.split_once('.')?.1.contains('.')).then(|| {
+            (
+                Self::Numbered(start.to_owned(), end.to_owned()),
+                port.unwrap_or(443),
+            )
+        })
+    }
+
+    fn admits(&self, host: &Host) -> bool {
+        match (self, host) {
+            (Self::Exact(allowed), _) => allowed == host,
+            (Self::Numbered(start, end), Host::Name(name)) => name
+                .strip_prefix(start.as_str())
+                .and_then(|rest| rest.strip_suffix(end.as_str()))
+                .is_some_and(|digits| {
+                    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+                }),
+            (Self::Numbered(..), Host::Ip(_)) => false,
+        }
+    }
+}
+
 /// Which hosts a redirect may lead to. Built from configuration.
 #[derive(Debug, Clone, Default)]
 pub struct RedirectPolicy {
-    allowed: Vec<(Host, u16)>,
+    allowed: Vec<(Allowed, u16)>,
 }
 
 impl RedirectPolicy {
-    /// Builds the allow-list from `host` or `host:port` entries (port 443 when absent). Matching is exact: no wildcards
-    /// and no subdomains.
+    /// Builds the allow-list from `host` or `host:port` entries (port 443 when absent). Matching is exact, with no
+    /// subdomains; the one pattern is `#` for a run of digits inside the first label (`shard#.example.net`).
     ///
     /// # Errors
     ///
@@ -383,11 +430,7 @@ impl RedirectPolicy {
     pub fn new<'a>(entries: impl IntoIterator<Item = &'a str>) -> Result<Self, UrlError> {
         let allowed = entries
             .into_iter()
-            .map(|entry| {
-                parse_authority(entry)
-                    .map(|(host, port)| (host, port.unwrap_or(443)))
-                    .ok_or(UrlError::Authority)
-            })
+            .map(|entry| Allowed::parse(entry).ok_or(UrlError::Authority))
             .collect::<Result<_, _>>()?;
         Ok(Self { allowed })
     }
@@ -427,7 +470,7 @@ impl RedirectPolicy {
         if !self
             .allowed
             .iter()
-            .any(|(host, port)| *host == target.host && *port == target.port)
+            .any(|(host, port)| host.admits(&target.host) && *port == target.port)
         {
             return Err(UrlError::NotAllowed);
         }

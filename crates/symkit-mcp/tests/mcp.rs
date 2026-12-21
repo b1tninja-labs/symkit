@@ -5,12 +5,14 @@ use std::fmt::Write as _;
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use jsoncore::{EncodeOptions, Options, Value};
 use symkit::key::{FileName, SymbolId, SymbolKey};
 use symkit::pdb::{BIG_MAGIC, PdbKeyReader, pdb_id};
+use symkit::resolver::{Budget, Fetch, FetchError, Upstream};
 use symkit::store::{Config as StoreConfig, Store, SystemClock};
 use symkit_mcp::{Config, IndexConfig, MAX_MESSAGE_BYTES, UpstreamConfig, serve};
 
@@ -805,10 +807,137 @@ fn fetch_tools_answer_from_local_and_cache_only() {
     assert!(!dir.0.join("cache").join(".negative").exists());
 }
 
+/// Stands for the operator's upstream. `no*.pdb` is a 404, `down.pdb` fails, `busy.pdb` is rate limited and every
+/// other name is a PDB of age 1, refused when it is over what the call has left.
+#[derive(Debug, Default)]
+struct FakeUpstream {
+    asked: Mutex<Vec<(String, Instant)>>,
+}
+
+impl Upstream for FakeUpstream {
+    fn name(&self) -> &'static str {
+        "msdl"
+    }
+
+    fn fetch(&self, key: &SymbolKey, budget: &Budget) -> Fetch {
+        assert!(budget.deadline <= Instant::now() + Duration::from_secs(120));
+        let name = key.file.as_str().to_owned();
+        self.asked
+            .lock()
+            .unwrap()
+            .push((name.clone(), budget.deadline));
+        let content = pdb(1);
+        match name.as_str() {
+            "down.pdb" => Fetch::Failed(FetchError::Failed),
+            "busy.pdb" => Fetch::Failed(FetchError::RateLimited(Duration::from_secs(9))),
+            n if n.starts_with("no") => Fetch::NotFound,
+            _ if content.len() as u64 > budget.max_bytes => Fetch::Failed(FetchError::TooLarge),
+            _ => Fetch::Body(Box::new(Cursor::new(content))),
+        }
+    }
+
+    fn requests(&self) -> u64 {
+        self.asked.lock().unwrap().len() as u64
+    }
+}
+
+fn items(names: &[&str]) -> String {
+    let items: Vec<String> = names
+        .iter()
+        .map(|n| format!("{{\"file\":\"{n}\",\"id\":\"{}\"}}", id(1)))
+        .collect();
+    format!("{{\"items\":[{}]}}", items.join(","))
+}
+
 #[test]
-#[ignore = "row `mcp.tools-fetch` not built: see ROADMAP.md"]
 fn row_mcp_tools_fetch() {
-    panic!("row not built: mcp.tools-fetch; implement it and remove #[ignore]");
+    let dir = Dir::new();
+    let fake = Arc::new(FakeUpstream::default());
+    let size = pdb(1).len() as u64;
+    let with = |read_only| {
+        let mut config = dir.config();
+        config.upstream = Some(fake.clone());
+        config.upstreams = vec![UpstreamConfig {
+            name: "msdl".to_owned(),
+            host: "msdl.example".to_owned(),
+            user_agent: "symkit/0".to_owned(),
+        }];
+        // Room for one file of this size in a call, and not for two.
+        config.fetch_max_bytes = 2 * size - 1;
+        config.read_only = read_only;
+        config
+    };
+    let exe = dir.file("allowed/a.exe", &image(1, b"C:\\b\\bin.pdb"));
+    let binary = format!("{{\"path\":{}}}", quoted(&exe));
+
+    // Read-only mode and the lookup tools never ask.
+    let replies = session(
+        with(true),
+        &[
+            tool("fetch_symbols", &items(&["a.pdb"])),
+            tool("find_pdb_for_binary", &format!("{{\"binary\":{binary}}}")),
+        ],
+    );
+    assert_eq!(
+        at(ok(&replies[0]), "upstream_disabled").as_bool(),
+        Some(true)
+    );
+    assert_eq!(
+        at(ok(&replies[1]), "upstream_disabled").as_bool(),
+        Some(true)
+    );
+    let replies = session(
+        with(false),
+        &[
+            lookup("a.pdb", 1),
+            tool(
+                "find_pdb_for_binary",
+                &format!("{{\"binary\":{binary},\"fetch\":false}}"),
+            ),
+        ],
+    );
+    assert_eq!(replies.len(), 2);
+    assert_eq!(fake.requests(), 0);
+
+    let replies = session(
+        with(false),
+        &[
+            tool("find_pdb_for_binary", &format!("{{\"binary\":{binary}}}")),
+            tool(
+                "fetch_symbols",
+                &items(&["a.pdb", "b.pdb", "no.pdb", "down.pdb", "busy.pdb"]),
+            ),
+            tool("fetch_symbols", &items(&["a.pdb", "no.pdb", "b.pdb"])),
+            tool("upstream_status", "{}"),
+        ],
+    );
+    // One deadline for all the items of a call.
+    let asked = fake.asked.lock().unwrap().clone();
+    assert!(asked[1..6].iter().all(|(_, d)| *d == asked[1].1));
+    let found = ok(&replies[0]);
+    assert_eq!(string(found, "pdb.provenance.source"), "upstream");
+    assert_eq!(at(found, "pdb.found").as_bool(), Some(true));
+
+    let fetched = ok(&replies[1]);
+    assert_eq!(string(fetched, "results.0.provenance.source"), "upstream");
+    assert_eq!(string(fetched, "results.1.error.code"), "E_TOO_LARGE");
+    assert_eq!(at(fetched, "results.2.found").as_bool(), Some(false));
+    assert!(at(fetched, "results.2").get("error").is_none());
+    assert_eq!(string(fetched, "results.3.error.code"), "E_UPSTREAM_FAILED");
+    assert_eq!(string(fetched, "results.4.error.code"), "E_RATE_LIMITED");
+    assert_eq!(num(fetched, "results.4.error.retry_after_s"), 10);
+    assert_eq!(num(fetched, "budget.network"), 5);
+    assert_eq!(num(fetched, "budget.bytes"), size);
+    assert_eq!(at(fetched, "upstream_disabled").as_bool(), Some(false));
+
+    // The next call has a new budget; what is cached or known absent is not asked for again.
+    let again = ok(&replies[2]);
+    assert_eq!(string(again, "results.0.provenance.source"), "cache");
+    assert_eq!(string(again, "results.2.provenance.source"), "upstream");
+    assert_eq!(num(again, "budget.network"), 1);
+    let status = ok(&replies[3]);
+    assert_eq!(at(status, "upstreams.0.enabled").as_bool(), Some(true));
+    assert_eq!(num(status, "upstreams.0.requests"), 7);
 }
 
 #[test]

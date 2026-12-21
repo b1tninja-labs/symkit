@@ -1,14 +1,54 @@
 //! The lookup order and the provenance of every answer (`docs/architecture.md` section 2). The order is fixed here:
 //! negative cache, local indexes, cache, upstreams. A front end supplies the parts and cannot reorder them.
 //!
-//! Single flight, rate limits and compressed variants are later rows.
+//! One fetch per key is enforced here among the resolvers that share a [`Flights`]; rate limits and deadlines on the
+//! wire belong to the [`Upstream`]. Compressed variants are a later row.
 
 use std::fs::File;
-use std::io::Read;
-use std::time::SystemTime;
+use std::io::{self, Read};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime};
 
+use crate::flight::{Flights, Outcome, Turn};
 use crate::key::SymbolKey;
 use crate::store::{Clock, Pin, StoreError};
+
+/// How long one upstream fetch may take when the front end sets no [`Budget`] of its own.
+pub const DEFAULT_FETCH_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// What one lookup may spend on upstreams.
+#[derive(Debug, Clone, Copy)]
+pub struct Budget {
+    /// Nothing is waited for after this instant.
+    pub deadline: Instant,
+    /// The most content bytes read from an upstream. The upstream's own cap also applies.
+    pub max_bytes: u64,
+}
+
+impl Budget {
+    /// `timeout` from now and at most `max_bytes`.
+    #[must_use]
+    pub fn new(timeout: Duration, max_bytes: u64) -> Self {
+        let now = Instant::now();
+        Self {
+            deadline: now.checked_add(timeout).unwrap_or(now),
+            max_bytes,
+        }
+    }
+}
+
+/// Why an upstream that might have the file did not deliver it. None of these is negative-cached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FetchError {
+    /// A server error, a refused connection or certificate, a time-out, or content cut short.
+    Failed,
+    /// This crate's own limit: try again after the given time.
+    RateLimited(Duration),
+    /// The file is larger than the size cap or the remaining budget.
+    TooLarge,
+    /// The content failed verification and was quarantined.
+    Rejected,
+}
 
 /// Where an answer came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,16 +141,41 @@ pub enum Fetch {
     Body(Box<dyn Read>),
     /// A definite "not found" (404).
     NotFound,
-    /// A server error, a timeout or anything else that says nothing about the key.
-    Failed,
+    /// Something that says nothing about the key.
+    Failed(FetchError),
+    /// This upstream is not asked for this kind of file; nothing was sent.
+    Skipped,
 }
 
 /// A configured, enabled upstream.
 pub trait Upstream {
     /// The configured name.
     fn name(&self) -> &str;
-    /// Asks for `key`.
-    fn fetch(&self, key: &SymbolKey) -> Fetch;
+    /// Asks for `key` within `budget`. The body, when there is one, keeps to the same budget as it is read.
+    fn fetch(&self, key: &SymbolKey, budget: &Budget) -> Fetch;
+    /// Requests sent so far, redirects included.
+    fn requests(&self) -> u64 {
+        0
+    }
+}
+
+/// An upstream that threads can share.
+pub trait SharedUpstream: Upstream + Send + Sync + core::fmt::Debug {}
+
+impl<T: Upstream + Send + Sync + core::fmt::Debug + ?Sized> SharedUpstream for T {}
+
+impl<T: Upstream + ?Sized> Upstream for Arc<T> {
+    fn name(&self) -> &str {
+        (**self).name()
+    }
+
+    fn fetch(&self, key: &SymbolKey, budget: &Budget) -> Fetch {
+        (**self).fetch(key, budget)
+    }
+
+    fn requests(&self) -> u64 {
+        (**self).requests()
+    }
 }
 
 /// Where an answer came from, what was checked and when.
@@ -141,6 +206,8 @@ pub struct Answer {
     pub found: Option<Found>,
     /// How that is known.
     pub provenance: Provenance,
+    /// Why an upstream that was asked did not deliver, when nothing was found.
+    pub failure: Option<FetchError>,
 }
 
 /// The only place that knows the lookup order.
@@ -149,6 +216,8 @@ pub struct Resolver {
     cache: Box<dyn Cache>,
     upstreams: Vec<Box<dyn Upstream>>,
     clock: Box<dyn Clock>,
+    flights: Option<Arc<Flights>>,
+    budget: Option<Budget>,
 }
 
 impl Resolver {
@@ -165,7 +234,23 @@ impl Resolver {
             cache,
             upstreams,
             clock,
+            flights: None,
+            budget: None,
         }
+    }
+
+    /// Makes concurrent misses of one key, among resolvers that share `flights`, one upstream fetch.
+    #[must_use]
+    pub fn with_flights(mut self, flights: Arc<Flights>) -> Self {
+        self.flights = Some(flights);
+        self
+    }
+
+    /// What upstreams may spend. Without it: [`DEFAULT_FETCH_TIMEOUT`] per lookup and no byte limit of its own.
+    #[must_use]
+    pub fn with_budget(mut self, budget: Budget) -> Self {
+        self.budget = Some(budget);
+        self
     }
 
     fn answer(&self, source: Source, found: Option<Found>) -> Answer {
@@ -182,6 +267,7 @@ impl Resolver {
                 resolved_at: self.clock.now(),
             },
             found,
+            failure: None,
         }
     }
 
@@ -205,22 +291,91 @@ impl Resolver {
         if let Some(found) = self.cache.find(key) {
             return self.answer(Source::Cache, Some(found));
         }
-        let mut all_not_found = !self.upstreams.is_empty();
+        if self.upstreams.is_empty() {
+            return self.answer(Source::None, None);
+        }
+        let budget = self
+            .budget
+            .unwrap_or_else(|| Budget::new(DEFAULT_FETCH_TIMEOUT, u64::MAX));
+        let Some(flights) = &self.flights else {
+            return self.ask(key, &budget);
+        };
+        match flights.join(key) {
+            Turn::Follow(waiting) => match waiting.wait(budget.deadline) {
+                Outcome::Stored => match self.cache.find(key) {
+                    Some(found) => self.answer(Source::Upstream, Some(found)),
+                    None => self.failed(FetchError::Failed),
+                },
+                Outcome::NotFound(until) => {
+                    let mut answer = self.answer(Source::None, None);
+                    answer.provenance.negative_until = until;
+                    answer
+                }
+                Outcome::Failed(why) => self.failed(why),
+            },
+            Turn::Lead(lead) => {
+                // Another flight may have landed between the lookups above and the join.
+                let answer = match self.cache.find(key) {
+                    Some(found) => self.answer(Source::Cache, Some(found)),
+                    None => match self.cache.negative_until(key).filter(|_| !refresh) {
+                        Some(until) => {
+                            let mut answer = self.answer(Source::NegativeCache, None);
+                            answer.provenance.negative_until = Some(until);
+                            answer
+                        }
+                        None => self.ask(key, &budget),
+                    },
+                };
+                lead.finish(match (&answer.found, answer.failure) {
+                    (Some(_), _) => Outcome::Stored,
+                    (None, Some(why)) => Outcome::Failed(why),
+                    (None, None) => Outcome::NotFound(answer.provenance.negative_until),
+                });
+                answer
+            }
+        }
+    }
+
+    fn failed(&self, why: FetchError) -> Answer {
+        let mut answer = self.answer(Source::None, None);
+        answer.failure = Some(why);
+        answer
+    }
+
+    /// The upstreams in order, writing through the cache. A miss is recorded only when every one of them said 404.
+    fn ask(&self, key: &SymbolKey, budget: &Budget) -> Answer {
+        let mut all_not_found = true;
+        let mut failure = None;
         for upstream in &self.upstreams {
-            match upstream.fetch(key) {
-                Fetch::Body(mut body) => {
-                    if let Ok(found) = self.cache.store(key, &mut body, upstream.name()) {
+            match upstream.fetch(key, budget) {
+                Fetch::Body(mut body) => match self.cache.store(key, &mut body, upstream.name()) {
+                    Ok(found) => {
                         let mut answer = self.answer(Source::Upstream, Some(found));
                         answer.provenance.upstream = Some(upstream.name().to_owned());
                         return answer;
                     }
-                    all_not_found = false;
-                }
+                    Err(error) => {
+                        all_not_found = false;
+                        failure = Some(match error {
+                            StoreError::TooLarge => FetchError::TooLarge,
+                            StoreError::Io(e) if e.kind() == io::ErrorKind::FileTooLarge => {
+                                FetchError::TooLarge
+                            }
+                            StoreError::Rejected(_) => FetchError::Rejected,
+                            StoreError::Io(_) | StoreError::Path => FetchError::Failed,
+                        });
+                    }
+                },
                 Fetch::NotFound => {}
-                Fetch::Failed => all_not_found = false,
+                Fetch::Failed(why) => {
+                    all_not_found = false;
+                    failure = Some(why);
+                }
+                Fetch::Skipped => all_not_found = false,
             }
         }
         let mut answer = self.answer(Source::None, None);
+        answer.failure = failure;
         if all_not_found {
             answer.provenance.negative_until = self.cache.record_miss(key);
         }

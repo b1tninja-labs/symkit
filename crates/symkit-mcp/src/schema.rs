@@ -26,7 +26,7 @@ const DEFS: &str = r##"{
  "file":{"$ref":"#/$defs/fileName"},"id":{"$ref":"#/$defs/symbolId"},"found":{"type":"boolean"},
  "relpath":{"type":"string","description":"Path relative to the store root; never absolute."},
  "size":{"type":"integer","minimum":0},"sha256":{"type":"string","pattern":"^[0-9a-f]{64}$"},
- "provenance":{"$ref":"#/$defs/provenance"}}},
+ "provenance":{"$ref":"#/$defs/provenance"},"error":{"$ref":"#/$defs/error"}}},
 "error": {"type":"object","required":["code","message"],"properties":{
  "code":{"enum":["E_BAD_ARGUMENT","E_PATH_DENIED","E_NOT_FOUND","E_UPSTREAM_DENIED","E_UPSTREAM_FAILED","E_TOO_LARGE","E_RATE_LIMITED","E_INTEGRITY","E_NOT_A_PE","E_NOT_A_PDB","E_DISABLED"]},
  "message":{"type":"string"},"retry_after_s":{"type":"integer"}}}
@@ -76,7 +76,7 @@ const TOOLS: &[(&str, Kind, &str, &str, &str)] = &[
     (
         "find_pdb_for_binary",
         Kind::Fetch,
-        "Parse a PE image's CodeView entry and resolve its PDB through the local indexes and the cache. No upstream is available, whatever fetch says.",
+        "Parse a PE image's CodeView entry and resolve its PDB through the local indexes, the cache and, if fetch is true and the operator enabled one, the upstream.",
         r##"{"type":"object","additionalProperties":false,"required":["binary"],
 "properties":{"binary":{"$ref":"#/$defs/binaryRef"},"fetch":{"type":"boolean","default":true},
 "also_image":{"type":"boolean","default":false,"description":"Also resolve the image itself by pe_id."}}}"##,
@@ -85,7 +85,7 @@ const TOOLS: &[(&str, Kind, &str, &str, &str)] = &[
     (
         "fetch_symbols",
         Kind::Fetch,
-        "Report whether symbol files are held locally or in the cache. No upstream is available, so nothing is downloaded. Items are file name and id, or binaries to derive them from.",
+        "Ensure symbol files are held locally or in the cache, downloading PDBs from the upstream the operator enabled, if any. Items are file name and id, or binaries to derive them from.",
         r##"{"type":"object","additionalProperties":false,"properties":{
 "items":{"type":"array","maxItems":64,"items":{"type":"object","additionalProperties":false,"required":["file","id"],"properties":{"file":{"$ref":"#/$defs/fileName"},"id":{"$ref":"#/$defs/symbolId"}}}},
 "binaries":{"type":"array","maxItems":8,"items":{"$ref":"#/$defs/binaryRef"}},
@@ -141,7 +141,7 @@ const TOOLS: &[(&str, Kind, &str, &str, &str)] = &[
     (
         "upstream_status",
         Kind::Read,
-        "The configured upstreams: name, allowed host, enabled, counters. All are disabled, so a probe sends nothing.",
+        "The configured upstreams: name, allowed host, enabled, requests sent. A probe sends nothing.",
         r#"{"type":"object","additionalProperties":false,"properties":{"probe":{"type":"boolean","default":false}}}"#,
         r#"{"type":"object","properties":{"upstream_disabled":{"type":"boolean"},"upstreams":{"type":"array","items":{"type":"object",
 "properties":{"name":{"type":"string"},"host":{"type":"string"},"enabled":{"type":"boolean"},"user_agent":{"type":"string"},

@@ -3,7 +3,8 @@
 Written 2026-12-20. `symkit` is a Rust workspace; `PLAN.md` holds the design and the ladder, `docs/sources.md` what was read
 and what was not found. Rows are `Status | Obligation | Anchor | Test`, the grammar `projecthub sync` reads for Rust
 projects. The offline core (PE and PDB readers, store, lookup order) is partly built; there is an HTTP server and an MCP server
-over stdio (protocol layer unconfirmed, `docs/mcp.md` section 8) and no upstream client. Parts of the symbol-store protocol are in no collection `primarysource` serves, so rows resting on an anchor tagged `[U]` (unconfirmed, from memory; see
+over stdio (protocol layer unconfirmed, `docs/mcp.md` section 8), and an `https` upstream client for PDBs that is off unless the
+operator passes `--upstream msdl`. Parts of the symbol-store protocol are in no collection `primarysource` serves, so rows resting on an anchor tagged `[U]` (unconfirmed, from memory; see
 `docs/protocol.md`) cannot be `[ok]` until M0 closes them.
 
 Status:
@@ -24,7 +25,7 @@ its GitHub issue, so do not reword the start of a row that has an issue; edit af
 | [open] | Source import (partly done): the symbol-store Learn pages are now served by `primarysource` (the `ps-symbols` session); re-read the remaining ones (`symstore-transactions`, `symstore-command-line-options`, `other-symbol-stores`, `using-a-symbol-server`, `advanced-symsrv-use`, `configuring-the-registry`) and promote or strike every remaining [U] row of `docs/protocol.md` sections 1 to 4 (M0) | `docs/sources.md`; `docs/protocol.md` rows promoted 2026-12-20: 1, 2, 8 (shape), 14, 15 (partly), 16, 17 | none: review |
 | [open] | Source import: the Model Context Protocol specification is served and read, and `docs/mcp.md` section 1 and the method names are checked against it (M0) | `docs/sources.md`; not served 2026-12-20 | none: review |
 | [open] | Source read: Ghidra's help for the symbol server directory and the PDB loader, and the layout it expects is recorded (M0) | `docs/sources.md`; not held; decision `own.ghidra-layout` | none: review |
-| [open] | Terms: the owner decides whether this operator's use fits the license terms read 2026-12-20 (`docs/protocol.md` section 7); blocks every upstream row (M0) | `msdocs:microsoft-symbol-server-license-terms`; `own.terms` | none: owner decision |
+| [open] | Terms: the owner decides whether this operator's use fits the license terms read 2026-12-20 (`docs/protocol.md` section 7); blocks every upstream row (M0) | `msdocs:microsoft-symbol-server-license-terms`; `own.terms` | none: owner decision, **answered 2026-12-21: yes**, for their own local use on loopback (`docs/protocol.md` section 7) |
 | [open] | Measure the id formats, store layout, `.ptr` and redirect behaviour of a real server or of the owner's existing `symcache` (read-only) and record them in `docs/sources.md` (M0) | `docs/sources.md`; the owner's `symcache` was not read | none: review |
 | [open] | proto.id-canonical: the PDB id and the PE id are formed, parsed and canonicalised in one form, case-insensitively on input (M1) | `docs/protocol.md` section 2 [U]; owner decision after M0 | `crates/symkit/tests/keys.rs` stub `row_proto_id_canonical` (`#[ignore]`) |
 | [ok] | proto.guid-order: the on-disk 16 GUID bytes of a PDBI or RSDS record become the id text in the Windows field order (M1) | `docs/protocol.md` row 7 [M]; `msdocs:pdb-pdbi_stream` for the field | `crates/symkit/tests/keys.rs::row_proto_guid_order`, and 27 real PDBs (`docs/sources.md`, 2026-12-21) |
@@ -55,18 +56,18 @@ its GitHub issue, so do not reword the start of a row that has an issue; edit af
 | [open] | mcp.framing: JSON-RPC over stdio with stdout reserved for protocol messages and a first-party JSON codec (M4) | `docs/mcp.md` section 1; `own.mcp-rev`, `own.json` | `crates/symkit-mcp/tests/mcp.rs` `row_mcp_framing` passes (2026-12-20); open until a specification is read (`docs/mcp.md` section 8) |
 | [ok] | mcp.tools-offline: `symbol_lookup`, `pe_debug_info`, `pdb_info`, `cache_stats`, `local_index_list`, `upstream_status` and `client_config`, with the schemas of `docs/mcp.md` (M4) | `docs/mcp.md` section 4 | `crates/symkit-mcp/tests/mcp.rs` `row_mcp_tools_offline` (passed 2026-12-20) |
 | [ok] | mcp.tools-mutating: `cache_evict`, `local_index_add` and `local_index_remove`, dry run by default, disabled by `--read-only-mcp` (M4) | `docs/mcp.md` section 4 | `crates/symkit-mcp/tests/mcp.rs` `row_mcp_tools_mutating` (passed 2026-12-20) |
-| [open] | mcp.tools-fetch: `find_pdb_for_binary` and `fetch_symbols` with one deadline and one byte budget (M4) | `docs/mcp.md` section 4; blocked by `own.terms` | `crates/symkit-mcp/tests/mcp.rs` stub `row_mcp_tools_fetch` (`#[ignore]`); the local and cache answers are tested by `fetch_tools_answer_from_local_and_cache_only`, no upstream, deadline or byte budget exists |
+| [ok] | mcp.tools-fetch: `find_pdb_for_binary` and `fetch_symbols` with one deadline and one byte budget (M4) | `docs/mcp.md` section 4; blocked by `own.terms` | `crates/symkit-mcp/tests/mcp.rs` `row_mcp_tools_fetch` (passed 2026-12-21), over a fake upstream; 120 s and 512 MiB a call |
 | [ok] | mcp.no-url: no tool input can name a host or a URL; a property test walks every input schema (M4) | `docs/mcp.md` section 2 rule 1 | `crates/symkit-mcp/tests/mcp.rs` `row_mcp_no_url` (passed 2026-12-20) |
 | [open] | mcp.paths: allow-read roots, symlink resolution and `E_PATH_DENIED`; `data_base64` capped at 8 MiB (M4) | `docs/mcp.md` section 2 rule 2 | `crates/symkit-mcp/tests/mcp.rs` `row_mcp_paths` passes (2026-12-20); open: hard links on Windows and the final path from the handle (`docs/mcp.md` section 8) |
 | [open] | mcp.resources-prompts: the five resources and three prompts (M4) | `docs/mcp.md` sections 5 and 6 | `crates/symkit-mcp/tests/mcp.rs` `row_mcp_resources_prompts` passes (2026-12-20); open until the method names are checked against a specification |
 | [open] | mcp.http: streamable HTTP transport on loopback with Origin and Host checks and a bearer token off loopback (M4) | `docs/mcp.md` section 1; `own.mcp-rev` | `crates/symkit-mcp/tests/mcp.rs` stub `row_mcp_http` (`#[ignore]`) |
-| [open] | up.client: an allow-listed https upstream with the symbol-client user agent and no browser string; needs a TLS client (`own.tls`) (M5) | `docs/protocol.md` row 21 [U]; `tlskit` and `certpath` are the sibling candidates | `crates/symkit/tests/upstream.rs` stub `row_up_client` (`#[ignore]`) |
-| [open] | up.redirect: follow a redirect only to an allow-listed host, over https, at most 3 hops, with no credentials (M5) | `docs/architecture.md` section 7 | `crates/symkit/tests/upstream.rs` stub `row_up_redirect` (`#[ignore]`) |
-| [open] | up.single-flight: one fetch per key however many waiters; a failure resolves every waiter (M5) | `docs/architecture.md` section 5 | `crates/symkit/tests/upstream.rs` stub `row_up_single_flight` (`#[ignore]`) |
-| [open] | up.limits: token bucket, in-flight cap, circuit breaker, size cap, one deadline (M5) | `docs/architecture.md` section 5 | `crates/symkit/tests/upstream.rs` stub `row_up_limits` (`#[ignore]`) |
-| [open] | up.write-through: fetch, expand, verify, atomic write, then answer (M5) | `docs/architecture.md` sections 2 and 4 | `crates/symkit/tests/upstream.rs` stub `row_up_write_through` (`#[ignore]`) |
-| [open] | up.disabled-default: the msdl upstream ships disabled until the terms row is closed (M5) | `own.terms` | `crates/symkit/tests/upstream.rs` stub `row_up_disabled_default` (`#[ignore]`) |
-| [open] | sec.ssrf: no input names a host; after DNS resolution a loopback, link-local, private or multicast address is refused unless the upstream is configured local (M2) | `docs/architecture.md` section 7 | `crates/symkit/tests/security.rs` `row_sec_ssrf` passes on the address decision and key names (2026-12-20); open until a client applies it after resolution |
+| [ok] | up.client: an allow-listed https upstream with the symbol-client user agent and no browser string; needs a TLS client (`own.tls`) (M5) | `docs/protocol.md` row 21 [U]; `tlskit` and `certpath` are the sibling candidates | `crates/symkit-net/tests/upstream.rs` `row_up_client`, `row_up_client_certificates_fail_closed`, `row_up_client_framing` (passed 2026-12-21); the agent string is `symkit/<version>`, what the server expects is unconfirmed |
+| [ok] | up.redirect: follow a redirect only to an allow-listed host, over https, at most 3 hops, with no credentials (M5) | `docs/architecture.md` section 7 | `crates/symkit-net/tests/upstream.rs` `row_up_redirect` (passed 2026-12-21); a numbered host entry: `crates/symkit/tests/net.rs` `a_numbered_storage_host_matches_digits_only` |
+| [ok] | up.single-flight: one fetch per key however many waiters; a failure resolves every waiter (M5) | `docs/architecture.md` section 5 | `crates/symkit-net/tests/upstream.rs` `row_up_single_flight` (passed 2026-12-21) |
+| [ok] | up.limits: token bucket, in-flight cap, circuit breaker, size cap, one deadline (M5) | `docs/architecture.md` section 5 | `crates/symkit-net/tests/upstream.rs` `row_up_limits` (passed 2026-12-21) |
+| [open] | up.write-through: fetch, expand, verify, atomic write, then answer (M5) | `docs/architecture.md` sections 2 and 4 | `crates/symkit-net/tests/upstream.rs` `row_up_write_through` (passed 2026-12-21) for plain PDBs; open because nothing is expanded (`resolve.compressed`) and only PDBs are fetched |
+| [ok] | up.disabled-default: the msdl upstream ships disabled until the terms row is closed (M5) | `own.terms` | `crates/symkit-cli/src/main.rs` `row_up_disabled_default` and `crates/symkit-net/tests/upstream.rs` `row_up_disabled_default`, `row_up_loopback_only` (passed 2026-12-21) |
+| [ok] | sec.ssrf: no input names a host; after DNS resolution a loopback, link-local, private or multicast address is refused unless the upstream is configured local (M2) | `docs/architecture.md` section 7 | `crates/symkit/tests/security.rs` `row_sec_ssrf` and `crates/symkit-net/tests/upstream.rs` `row_sec_ssrf_addresses_are_checked_before_connecting` (passed 2026-12-21) |
 | [open] | sec.loopback-rebind: bind loopback by default and check Host and Origin on both HTTP surfaces (M2) | `docs/architecture.md` section 7 | `crates/symkit/tests/security.rs` stub `row_sec_loopback_rebind` (`#[ignore]`); the HTTP surface passes `crates/symkit-net/tests/http.rs` `row_sec_loopback_rebind` (2026-12-20); open until the MCP HTTP surface does |
 | [open] | sec.limits: header, body, decompression, queue and key-count caps, each with a hostile-input test (M2) | `docs/architecture.md` section 7 | `crates/symkit/tests/security.rs` stub `row_sec_limits` (`#[ignore]`) |
 | [open] | sec.inject-creds-errors: upstream and PDB text only in typed fields; no credentials or operator identity on upstream requests; store-relative paths only in errors (M2) | `docs/architecture.md` section 7 | `crates/symkit/tests/security.rs` stub `row_sec_inject_creds_errors` (`#[ignore]`) |
@@ -82,6 +83,10 @@ its GitHub issue, so do not reword the start of a row that has an issue; edit af
 - `pekit`, by path (`../../../pekit` from `crates/symkit`), for PE headers and the debug directory (`own.pe-reuse`). It needs
   `pekit` commit `d63e177`, which was not pushed on 2026-12-20, so CI, which checks out this repository alone, cannot
   build until that is settled.
+- `tlskit` and `tlskit-io` (`../../../tlskit`), `certpath` and `certpath-tlskit` (`../../../certpath`,
+  `../../../certpath/extras/certpath-tlskit`), `x509kit` and `pemkit`, by path from `crates/symkit-net`, for the upstream's
+  TLS (`own.tls`). `tlskit` takes `cryptokit` 0.1.0 from crates.io while symkit takes 0.2.0 by path, so two copies are
+  built.
 
 ## Milestones
 
@@ -89,7 +94,7 @@ its GitHub issue, so do not reword the start of a row that has an issue; edit af
 - M1 `keys`, PE CodeView reader and PDB binding-key reader, from synthesised buffers
 - M2 local store and cache with atomic writes, verification, quarantine, the resolver, the path and SSRF defences
 - M3 HTTP server: GET, HEAD, Range, negative cache, redirect mode
-- M4 MCP over stdio: the tool set of `docs/mcp.md`, against local indexes only
+- M4 MCP over stdio: the tool set of `docs/mcp.md`, offline; the two fetch tools use the upstream when one is enabled
 - M5 allow-listed upstream pass-through with write-through caching and single flight (needs `own.terms` and `own.tls`)
 - M6 Ghidra and WinDbg integration evidence, streamable HTTP, eviction scheduling, the Python binding
 
@@ -119,14 +124,14 @@ Microsoft before the terms are read.
 
 ## Open questions
 
-Owner decisions. They are listed, not answered. Each blocks the rows named.
+Owner decisions. An answered one says so; the others are listed, not answered. Each blocks the rows named.
 
 | Id | Question | Blocks |
 |---|---|---|
-| `own.terms` | May a published symkit, or this operator, contact `msdl.microsoft.com` at all, and with what limits (rate, volume, redistribution of a cache)? Terms **read 2026-12-20** (`docs/protocol.md` section 7): internal-network copies for debugging one's own software are permitted, publishing or sharing the items as an offering to others is not; whether this operator's use qualifies is the owner's call. | every `up.*` row; the `msdl` upstream stays disabled |
+| `own.terms` | May a published symkit, or this operator, contact `msdl.microsoft.com` at all, and with what limits (rate, volume, redistribution of a cache)? Terms **read 2026-12-20** (`docs/protocol.md` section 7): internal-network copies for debugging one's own software are permitted, publishing or sharing the items as an offering to others is not; whether this operator's use qualifies is the owner's call. **Answered by the owner 2026-12-21: yes,** proxy `https://msdl.microsoft.com/download/symbols` for their own local use on loopback. The upstream stays off unless the operator passes a flag, is refused with a non-loopback bind, and nothing redistributes. | answered |
 | `own.name` | `symkit` is taken on crates.io (0.6.1, measured 2026-12-20) and free on PyPI and GitHub. The repository and workspace are `symkit`; the crates would be `symkit-*` (free on crates.io 2026-12-20: `symkit-core`, `-proto`, `-pdb`, `-mcp`, `-server`, `-py`, `-store`) and `publish = false` until decided. Rename the facade crate, or publish only the `symkit-*` crates? | publication |
 | `own.pybind` | A PyO3 binding (`symkit-py`, maturin, abi3) published to PyPI: which name (`symkit` is free on PyPI) and how much of the API. | `int.python` |
-| `own.tls` | The upstream is https. First-party `tlskit` and `certpath` are the siblings; whether either serves a client of this kind was not checked. **Owner direction 2026-12-20: reuse our own libraries where possible;** so depend on `tlskit` and `certpath`. Fit check 2026-12-20 (`docs/siblings.md`): usable after glue (an `Authenticator` joining `certpath`; a caller-supplied anchor bundle); loopback interop only. | `up.client`, M5 |
+| `own.tls` | The upstream is https. First-party `tlskit` and `certpath` are the siblings; whether either serves a client of this kind was not checked. **Owner direction 2026-12-20: reuse our own libraries where possible;** so depend on `tlskit` and `certpath`. Fit check 2026-12-20 (`docs/siblings.md`): usable after glue (an `Authenticator` joining `certpath`; a caller-supplied anchor bundle); loopback interop only. **Done 2026-12-21:** the `Authenticator` is `crates/symkit-net/src/trust.rs`, the anchors are a PEM file (`--ca-bundle`); the handshake with `msdl.microsoft.com` succeeded (`docs/sources.md`). Revocation is not checked. | answered |
 | `own.json` | A first-party JSON codec (assumed, matching the no-third-party rule and the reuse direction: fit check 2026-12-20 found no reusable JSON crate; seeds are in `docs/siblings.md`) or `serde_json`? | `mcp.framing` |
 | `own.cab` | A Rust cabinet reader (MSZIP and LZX) is needed for the compressed `_` files; the workspace's reader is the Python `cabread`. **Owner direction 2026-12-20: reuse, and generate a new projecthub shell (its own session) when no sibling fits:** a Rust cabinet reader would be a new `cabkit`-style project (port of `cabread`; `wimkit` has single-chunk LZX only, see `docs/siblings.md`), started when `resolve.compressed` is reached. | `resolve.compressed` |
 | `own.pe-reuse` | **Owner direction 2026-12-20: reuse.** Depend on `pekit`. Fit check 2026-12-20: it lacks the COFF `TimeDateStamp`, a debug-directory entry parser and an RVA helper, so extend `pekit` (a change in that repository) and keep RSDS in `symkit`. | `pe.*` |

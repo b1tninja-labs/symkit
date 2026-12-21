@@ -6,7 +6,9 @@ use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use symkit::key::{FileName, SymbolId, SymbolKey};
-use symkit::resolver::{Answer, Cache, Check, Fetch, Found, Index, Resolver, Source, Upstream};
+use symkit::resolver::{
+    Answer, Budget, Cache, Check, Fetch, FetchError, Found, Index, Resolver, Source, Upstream,
+};
 use symkit::store::{Clock, Reason, StoreError};
 
 #[derive(Default)]
@@ -110,12 +112,12 @@ impl Upstream for FakeUpstream {
         self.2
     }
 
-    fn fetch(&self, _: &SymbolKey) -> Fetch {
+    fn fetch(&self, _: &SymbolKey, _: &Budget) -> Fetch {
         let mut world = self.0.borrow_mut();
         world.log.push(self.2.to_owned());
         match world.upstreams[self.1] {
             "404" => Fetch::NotFound,
-            "500" => Fetch::Failed,
+            "500" => Fetch::Failed(FetchError::Failed),
             body => Fetch::Body(Box::new(io::Cursor::new(body))),
         }
     }

@@ -65,14 +65,14 @@ The HTTP rows are **[C]** from the RFCs; which of them Microsoft's server actual
 | 17 | A server that supports ranges may ignore a `Range` header field; a 206 carries `Content-Range`. symkit serves single byte ranges from a file it holds and ignores `Range` otherwise. | [C] RFC 9110 §14.2, §15.3.7 (206, confirmed by review 2026-12-20); `Content-Range` is defined in §14.4 |
 | 18 | `404` says the origin found no current representation; it carries no promise of permanence. symkit's negative cache is its own TTL, not a claim about the origin. | [C] RFC 9110 §15.5.5 |
 | 19 | Redirection is a 3xx with `Location`; 302 is "Found". A 404 is heuristically cacheable; heuristic freshness is a cache's own choice. | [C] RFC 9110 §15.4; RFC 9111 §4.2.2 |
-| 20 | The public server answers 302 to a storage host for a file it has; the storage host's name is not stable. | [U] |
+| 20 | The public server answers a `GET` for a file it has with 302 to a storage host; the host differs between files (`vsblobprodscussu5shard<N>.blob.core.windows.net`). | [M] 2026-12-21, `sources.md` |
 | 21 | Clients send `Microsoft-Symbol-Server/10.0.0.0` as `User-Agent`. | [U] (the task brief states it; no source read) |
 | 22 | The public server is not meant to be browsed in a web browser. | [U] |
 
-**symkit policy:** upstream requests send the symbol-client agent string, configurable, never a browser string. A
-redirect from the upstream is followed only to a host on the allow-list (suffix match on a dotted label boundary, scheme
-`https`, at most 3 hops, no credentials forwarded); the storage host is a configuration entry the owner confirms, not a
-default baked in from memory.
+**symkit policy:** upstream requests send `symkit/<version>`, never a browser string; the server answered it (row 21 is
+still unconfirmed as to what it expects). A redirect from the upstream is followed only to a host on the allow-list (an
+exact name, or one with `#` for a run of digits in the first label; scheme `https`; at most 3 hops; no credentials
+forwarded). The default list is the one measured storage host pattern, and `--redirect-host` adds to it.
 
 ## 5. Integrity: what a returned file must satisfy
 
@@ -117,8 +117,12 @@ last updated June 2022 in the text, `updated_at` 2024-03-18) and `msdocs:microso
 - `microsoft-public-symbols` says not to use the resources without authorisation, and that the public server supports TLS
   1.2 or later. It states no rate limit and no ban on caching: it recommends a local downstream store.
 
+**Owner's answer, 2026-12-21 (`own.terms`): yes,** proxy `https://msdl.microsoft.com/download/symbols` for their own
+local use on loopback.
+
 **Consequences recorded for the design** (the owner decides): a loopback or internal cache for one's own debugging fits the
 wording of section 1; a cache or mirror served to others, published, or offered as a service does not. symkit therefore
-binds loopback by default, has no public-mirror mode, and ships the msdl upstream disabled until `own.terms` is answered.
+binds loopback by default, has no public-mirror mode, and leaves the msdl upstream off unless the operator passes
+`--upstream msdl`; a server with an upstream refuses a non-loopback bind.
 The terms do not say whether reverse-engineering analysis of Microsoft binaries (the `hvworker` work) is "debugging and
 testing of your software as used with Microsoft software"; that question is the owner's, not this file's.

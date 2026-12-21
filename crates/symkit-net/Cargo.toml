@@ -8,9 +8,14 @@ description = "The symkit HTTP symbol server"
 publish = false
 
 [dependencies]
+certpath = { path = "../../../certpath" }
+certpath-tlskit = { path = "../../../certpath/extras/certpath-tlskit" }
 httpkit = { path = "../../../httpkit/crates/httpkit" }
-
+pemkit = { path = "../../../pemkit" }
 symkit = { path = "../symkit" }
+tlskit = { path = "../../../tlskit" }
+tlskit-io = { path = "../../../tlskit/tlskit-io" }
+x509kit = { path = "../../../x509kit" }
 
 [lints]
 workspace = true

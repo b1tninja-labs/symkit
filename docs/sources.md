@@ -43,3 +43,22 @@ taken from the image's debug directory by the session that downloaded it.
 - The PDB information stream age was 3 (26 files) or 6 (`ntkrnlmp.pdb`). Keying a PDB by it found none of them.
 - After keying by the DBI age, `symkit serve` answered a `HEAD` for every PDB then in that folder: 31 of 31 (four had been added
   since the first run, `webauthn.pdb` among them).
+
+## Measured: the public symbol server (2026-12-21)
+
+Ten requests to `https://msdl.microsoft.com/download/symbols`, from symkit's own client (TLS by `tlskit`, the chain
+verified by `certpath` against the 150 anchors of Git for Windows' `ca-bundle.crt`), `User-Agent: symkit/0.1.0`. No
+redirect was followed and no file was downloaded; the storage hosts were never contacted.
+
+| Request | Answer |
+|---|---|
+| `GET` of an id that does not exist (twice) | 404, `Content-Length: 0` |
+| `GET` of `vmwp.pdb`, `ntdll.pdb`, `kernel32.pdb`, `ntkrnlmp.pdb` | 302, `Content-Length: 0`, `Location` over `https` port 443 |
+| `HEAD` of `vmwp.pdb` | 302 |
+| `HEAD` of `ntdll.pdb`, `kernel32.pdb`, `ntkrnlmp.pdb` | 405 |
+
+The four `Location` hosts were `vsblobprodscussu5shard85`, `shard21`, `shard61` and `shard66` (same prefix), under
+`.blob.core.windows.net`. The default redirect allow-list is that pattern and nothing else; another region would be
+refused and the refused host named on standard error. symkit sends only `GET`.
+
+`msdocs_search` found no statement of a required `User-Agent` or of the redirect behaviour.

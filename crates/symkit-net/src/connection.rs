@@ -12,7 +12,9 @@ use httpkit::{Authority, CloseStage, Host, RangeOutcome, evaluate_range, sanitiz
 
 use symkit::key::{FileName, SymbolId, SymbolKey};
 use symkit::net::RequestError;
-use symkit::resolver::{Cache, Content, Found, Index, Resolver};
+use symkit::resolver::{
+    Answer, Budget, Cache, Content, FetchError, Found, Index, Resolver, Upstream,
+};
 use symkit::store::{LocalIndex, Store, StoreError, SystemClock};
 
 use crate::Shared;
@@ -269,16 +271,33 @@ fn key_of(path: &str) -> Option<SymbolKey> {
     })
 }
 
-fn find(shared: &Shared, key: &SymbolKey) -> Option<Found> {
+fn find(shared: &Shared, key: &SymbolKey) -> Answer {
     let indexes = shared
         .indexes
         .iter()
         .map(|i| Box::new(SharedIndex(Arc::clone(i))) as Box<dyn Index>)
         .collect();
     let cache = Box::new(SharedCache(Arc::clone(&shared.store)));
-    Resolver::new(indexes, cache, Vec::new(), Box::new(SystemClock))
+    let upstreams = shared
+        .upstream
+        .iter()
+        .map(|u| Box::new(Arc::clone(u)) as Box<dyn Upstream>)
+        .collect();
+    Resolver::new(indexes, cache, upstreams, Box::new(SystemClock))
+        .with_flights(Arc::clone(&shared.flights))
+        .with_budget(Budget::new(shared.config.fetch_timeout, u64::MAX))
         .resolve(key, false)
-        .found
+}
+
+/// The answer when there is no file. A failure is not a 404, which a client may remember.
+fn absent(failure: Option<FetchError>) -> Response {
+    match failure {
+        None => text(404),
+        Some(FetchError::RateLimited(wait)) => {
+            text(503).header("Retry-After", wait.as_secs().saturating_add(1).to_string())
+        }
+        Some(_) => text(502),
+    }
 }
 
 /// Writes the head of the answer, and returns the content that is to follow it.
@@ -304,14 +323,17 @@ fn respond(
         conn.respond(response)?;
         return Ok(None);
     }
-    let found = key_of(&head.path).and_then(|key| find(shared, &key));
+    let (found, failure) = key_of(&head.path).map_or((None, None), |key| {
+        let answer = find(shared, &key);
+        (answer.found, answer.failure)
+    });
     let Some(Found {
         size,
         content: Some(mut content),
         ..
     }) = found
     else {
-        conn.respond(close(text(404)))?;
+        conn.respond(close(absent(failure)))?;
         return Ok(None);
     };
 

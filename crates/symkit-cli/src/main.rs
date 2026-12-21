@@ -2,12 +2,21 @@
 
 use std::io;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
+
+use symkit_net::trust::Anchors;
+use symkit_net::upstream::{Settings, SymbolServer};
 
 const USAGE: &str = "usage:
-  symkit serve --cache DIR [--index NAME=DIR]... [--bind 127.0.0.1:8053]
-  symkit mcp   --cache DIR [--index NAME=DIR]... [--allow-read DIR]... [--read-only-mcp]";
+  symkit serve --cache DIR [--index NAME=DIR]... [--bind 127.0.0.1:8053] [UPSTREAM]
+  symkit mcp   --cache DIR [--index NAME=DIR]... [--allow-read DIR]... [--read-only-mcp] [UPSTREAM]
+  UPSTREAM is --upstream msdl [--ca-bundle FILE] [--redirect-host HOST]..., off unless given; loopback only.
+  Using it accepts the Microsoft Public Symbol Server license terms (docs/protocol.md section 7).";
+
+/// Used when `--ca-bundle` is not given and the file exists.
+const DEFAULT_CA_BUNDLE: &str = "C:/Program Files/Git/mingw64/etc/ssl/certs/ca-bundle.crt";
 
 /// Names the folder that is missing, which the library's i/o error does not.
 fn check_folders(options: &Options) -> Result<(), String> {
@@ -35,6 +44,9 @@ struct Options {
     allow_read: Vec<PathBuf>,
     bind: Option<SocketAddr>,
     read_only: bool,
+    upstream: Option<String>,
+    ca_bundle: Option<PathBuf>,
+    redirect_hosts: Vec<String>,
 }
 
 fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
@@ -51,16 +63,51 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
             "--allow-read" => options.allow_read.push(value()?.into()),
             "--bind" => options.bind = Some(value()?.parse().map_err(|_| "--bind is ADDR:PORT")?),
             "--read-only-mcp" => options.read_only = true,
+            "--upstream" => {
+                let name = value()?;
+                if name != "msdl" {
+                    return Err("--upstream takes msdl".to_owned());
+                }
+                options.upstream = Some(name);
+            }
+            "--ca-bundle" => options.ca_bundle = Some(value()?.into()),
+            "--redirect-host" => options.redirect_hosts.push(value()?),
             _ => return Err(format!("unknown option {flag}")),
         }
     }
+    if options.upstream.is_none()
+        && (options.ca_bundle.is_some() || !options.redirect_hosts.is_empty())
+    {
+        return Err("--ca-bundle and --redirect-host need --upstream".to_owned());
+    }
     Ok(options)
+}
+
+/// The upstream the operator asked for, or `None` without `--upstream`.
+fn upstream(options: &Options) -> Result<Option<Settings>, String> {
+    if options.upstream.is_none() {
+        return Ok(None);
+    }
+    let path = match &options.ca_bundle {
+        Some(path) => path.clone(),
+        None if Path::new(DEFAULT_CA_BUNDLE).is_file() => DEFAULT_CA_BUNDLE.into(),
+        None => return Err("--upstream needs --ca-bundle FILE".to_owned()),
+    };
+    let pem = std::fs::read_to_string(&path)
+        .map_err(|e| format!("--ca-bundle {}: {e}", path.display()))?;
+    let anchors = Anchors::from_pem(&pem).map_err(|e| e.to_string())?;
+    let mut settings = Settings::msdl(anchors);
+    settings
+        .redirect_hosts
+        .extend(options.redirect_hosts.iter().cloned());
+    Ok(Some(settings))
 }
 
 fn serve_http(options: Options, cache: PathBuf) -> Result<(), String> {
     if options.read_only || !options.allow_read.is_empty() {
         return Err("--allow-read and --read-only-mcp belong to `mcp`".to_owned());
     }
+    let upstream = upstream(&options)?;
     let mut config = symkit_net::Config::new(cache);
     if let Some(bind) = options.bind {
         config.bind = bind;
@@ -70,6 +117,7 @@ fn serve_http(options: Options, cache: PathBuf) -> Result<(), String> {
         .into_iter()
         .map(|(name, root)| symkit_net::IndexConfig { name, root })
         .collect();
+    config.upstream = upstream;
     let server = symkit_net::Server::bind(config).map_err(|e| e.to_string())?;
     eprintln!("symkit: listening on http://{}", server.local_addr());
     server.serve().map_err(|e| e.to_string())
@@ -80,6 +128,15 @@ fn serve_mcp(options: Options, cache: PathBuf) -> Result<(), String> {
         return Err("--bind belongs to `serve`".to_owned());
     }
     let mut config = symkit_mcp::Config::new(cache);
+    if let Some(settings) = upstream(&options)? {
+        let server = SymbolServer::new(settings).map_err(|e| e.to_string())?;
+        config.upstreams = vec![symkit_mcp::UpstreamConfig {
+            name: symkit::resolver::Upstream::name(&server).to_owned(),
+            host: server.host(),
+            user_agent: symkit_net::upstream::USER_AGENT.to_owned(),
+        }];
+        config.upstream = Some(Arc::new(server));
+    }
     config.allow_read = options.allow_read;
     config.read_only = options.read_only;
     config.indexes = options
@@ -110,6 +167,33 @@ fn main() -> ExitCode {
         Err(message) => {
             eprintln!("symkit: {message}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse, upstream};
+
+    fn args(text: &str) -> impl Iterator<Item = String> {
+        text.split(' ').map(str::to_owned)
+    }
+
+    #[test]
+    fn row_up_disabled_default() {
+        let plain = parse(args("--cache c")).unwrap();
+        assert!(plain.upstream.is_none());
+        assert!(upstream(&plain).unwrap().is_none());
+        assert_eq!(
+            parse(args("--upstream msdl")).unwrap().upstream.as_deref(),
+            Some("msdl")
+        );
+        for refused in [
+            "--upstream https://example.org",
+            "--ca-bundle x",
+            "--redirect-host example.org",
+        ] {
+            assert!(parse(args(refused)).is_err(), "{refused}");
         }
     }
 }

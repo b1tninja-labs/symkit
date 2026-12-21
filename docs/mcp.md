@@ -318,7 +318,7 @@ given a tool that reads PDB streams, which is out of scope here (`Non-goals`).
 ## 8. Implementation state (2026-12-20)
 
 `crates/symkit-mcp` implements sections 2 to 6 over stdio. Its entry point is `symkit_mcp::serve(config, input, output)`;
-no command line calls it yet.
+`symkit mcp` calls it.
 
 **Unconfirmed.** `primarysource` serves no MCP specification and no JSON-RPC specification (no `mcpspec` tools, and
 `primarysource collections` lists neither). All of the following is from memory, targeting revision 2025-06-18 as a
@@ -331,9 +331,10 @@ before `initialize`.
 
 **Where the build differs from the text above.**
 
-- No upstream client exists. `find_pdb_for_binary` (with `fetch`) and `fetch_symbols` answer from the local indexes and
-  the cache and say `upstream_disabled`; there is no deadline, byte budget or rate limit because nothing is fetched.
-  `upstream_status` with `probe` sends nothing.
+- `find_pdb_for_binary` (with `fetch`) and `fetch_symbols` ask an upstream only when `symkit mcp --upstream msdl`
+  enabled one and the server is not read-only; otherwise they say `upstream_disabled`. A call has 120 s and 512 MiB; a
+  record the upstream did not deliver carries `error` (`E_UPSTREAM_FAILED`, `E_RATE_LIMITED` with `retry_after_s`,
+  `E_TOO_LARGE`, `E_INTEGRITY`). There is no daily request budget. `upstream_status` with `probe` sends nothing.
 - Added result members: `dry_run` on the two index mutations, `truncated` on `local_index_list`, `errors` and
   `upstream_disabled` on `fetch_symbols`.
 - Indexes added by `local_index_add` last as long as the process. Start-up indexes come from the configuration and need

@@ -1,5 +1,6 @@
 //! Caching symbol-server proxy with an MCP interface: resolves PDBs by GUID and age from local stores, a cache or an allow-listed upstream
 
+pub mod flight;
 pub mod key;
 pub mod net;
 pub mod pdb;

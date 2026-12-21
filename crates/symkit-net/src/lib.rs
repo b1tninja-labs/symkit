@@ -1,6 +1,7 @@
-//! The symkit HTTP symbol server: `GET` and `HEAD` of `/<file>/<id>/<file>`, with a single byte range, answered from
-//! local indexes and the cache. There are no upstreams here, so the server never contacts another host, and a `.ptr`
-//! file is neither served nor followed.
+//! The symkit HTTP symbol server, `GET` and `HEAD` of `/<file>/<id>/<file>` with a single byte range, and the `https`
+//! upstream client behind it. This is the only crate that opens sockets. Answers come from local indexes, then the
+//! cache, then, only when [`Config::upstream`] is set and only on loopback, that upstream. A `.ptr` file is neither
+//! served nor followed.
 //!
 //! HTTP parsing and framing are `httpkit`'s [`Connection`](httpkit::conn::Connection); the lookup order is
 //! [`symkit::resolver::Resolver`]'s; the `Host` and `Origin` decision is [`symkit::net::LoopbackGuard`]'s.
@@ -11,7 +12,10 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+pub mod client;
 mod connection;
+pub mod trust;
+pub mod upstream;
 
 use std::fmt;
 use std::io::{self, Write as _};
@@ -21,8 +25,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use symkit::flight::Flights;
 use symkit::net::{AddressClass, LoopbackGuard, classify};
 use symkit::pdb::PdbKeyReader;
+use symkit::resolver::SharedUpstream;
 use symkit::store::{LocalIndex, Store, StoreError, SystemClock};
 
 /// The port `docs/architecture.md` section 8 proposes.
@@ -68,6 +74,11 @@ pub struct Config {
     pub idle_timeout: Duration,
     /// The longest a write may block on a client that does not read.
     pub write_timeout: Duration,
+    /// The upstream asked for what is held nowhere else. `None`, the default, contacts no host. Refused together
+    /// with [`Config::allow_non_loopback`]: this server does not pass an upstream's files on to other machines.
+    pub upstream: Option<upstream::Settings>,
+    /// How long one request may wait for the upstream, the download included.
+    pub fetch_timeout: Duration,
 }
 
 impl Config {
@@ -87,6 +98,8 @@ impl Config {
             head_timeout: Duration::from_secs(10),
             idle_timeout: Duration::from_secs(15),
             write_timeout: Duration::from_secs(30),
+            upstream: None,
+            fetch_timeout: symkit::resolver::DEFAULT_FETCH_TIMEOUT,
         }
     }
 }
@@ -96,6 +109,10 @@ impl Config {
 pub enum BindError {
     /// The address is not loopback and [`Config::allow_non_loopback`] is off.
     NotLoopback(IpAddr),
+    /// An upstream was configured for a server that may be reached from another machine.
+    UpstreamNotLoopback,
+    /// The upstream settings were refused.
+    Upstream(upstream::SettingsError),
     /// The cache or an index could not be opened.
     Store(StoreError),
     /// The socket could not be opened.
@@ -106,6 +123,10 @@ impl fmt::Display for BindError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotLoopback(ip) => write!(f, "refusing to listen on non-loopback address {ip}"),
+            Self::UpstreamNotLoopback => {
+                f.write_str("an upstream is allowed only on a loopback-only server")
+            }
+            Self::Upstream(error) => error.fmt(f),
             Self::Store(error) => write!(f, "cannot open the store: {error}"),
             Self::Io(error) => write!(f, "cannot listen: {error}"),
         }
@@ -122,6 +143,8 @@ struct Shared {
     own_authority: String,
     store: Arc<Store>,
     indexes: Vec<Arc<LocalIndex>>,
+    upstream: Option<Arc<dyn SharedUpstream>>,
+    flights: Arc<Flights>,
     open: AtomicUsize,
 }
 
@@ -152,6 +175,20 @@ impl Server {
         if !config.allow_non_loopback && classify(ip) != AddressClass::Loopback {
             return Err(BindError::NotLoopback(ip));
         }
+        if config.upstream.is_some()
+            && (config.allow_non_loopback || classify(ip) != AddressClass::Loopback)
+        {
+            return Err(BindError::UpstreamNotLoopback);
+        }
+        let upstream = config
+            .upstream
+            .clone()
+            .map(|settings| {
+                upstream::SymbolServer::new(settings)
+                    .map(|server| Arc::new(server) as Arc<dyn SharedUpstream>)
+            })
+            .transpose()
+            .map_err(BindError::Upstream)?;
         let reader = Arc::new(PdbKeyReader);
         let store = Store::open(
             &config.cache_root,
@@ -181,6 +218,8 @@ impl Server {
             own_authority: format!("localhost:{}", address.port()),
             store: Arc::new(store),
             indexes,
+            upstream,
+            flights: Arc::default(),
             open: AtomicUsize::new(0),
             config,
         });

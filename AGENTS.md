@@ -23,8 +23,10 @@ recorded in `docs/sources.md`. Do not fill the gap from memory.
 
 - No MCP tool input may name a host or a URL, and no tool returns file bytes (`docs/mcp.md` section 2). Do not add one.
 - Never write to, or read the contents of, the cache another agent is filling at
-  `D:\temp\claude\s\783438191693\scratchpad\symcache`, and never contact `msdl.microsoft.com` until `own.terms` is
-  answered in `ROADMAP.md`.
+  `D:\temp\claude\s\783438191693\scratchpad\symcache`.
+- `own.terms` (`ROADMAP.md`, answered 2026-12-21) covers the owner's own local use of `msdl.microsoft.com` on loopback,
+  with the upstream off unless a flag is passed. Tests use loopback fakes; do not contact the public server from a test,
+  and do not download a symbol file from it unless the owner asks.
 - Test buffers are synthesised. Do not vendor a Microsoft PDB or binary.
 - Changes asked of a sibling library must be reusable features for its other users, never symkit-only ones (owner,
   2026-12-20). If a need is only ours, it is written here.
