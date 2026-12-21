@@ -314,3 +314,33 @@ given a tool that reads PDB streams, which is out of scope here (`Non-goals`).
   A refused call returns `E_RATE_LIMITED` with `retry_after_s`.
 - Mutating tools can be disabled wholesale with `--read-only-mcp`; they then return `E_DISABLED`.
 - Nothing is logged that a caller supplied other than the (validated) file name, the id and the outcome; `data_base64` is never logged. Any string from an HTTP request line, `Host`, `Origin` or `User-Agent` is logged escaped (control characters and non-ASCII as `\xNN`) and truncated to 200 bytes.
+
+## 8. Implementation state (2026-12-20)
+
+`crates/symkit-mcp` implements sections 2 to 6 over stdio. Its entry point is `symkit_mcp::serve(config, input, output)`;
+no command line calls it yet.
+
+**Unconfirmed.** `primarysource` serves no MCP specification and no JSON-RPC specification (no `mcpspec` tools, and
+`primarysource collections` lists neither). All of the following is from memory, targeting revision 2025-06-18 as a
+proposal until `own.mcp-rev` is answered: newline-delimited framing; `initialize`, `notifications/initialized`, `ping`,
+`tools/*`, `resources/*`, `prompts/*` and their parameter and result members; the capability object; error numbers
+-32700, -32600, -32601, -32602 and -32002; `structuredContent`, `isError`, `instructions` and the annotations; that an
+output schema does not apply to an error result (the `pdb_info`-style schemas do not describe `error`); and that batches
+are not accepted. The server always answers its one revision and refuses `tools`, `resources` and `prompts` requests
+before `initialize`.
+
+**Where the build differs from the text above.**
+
+- No upstream client exists. `find_pdb_for_binary` (with `fetch`) and `fetch_symbols` answer from the local indexes and
+  the cache and say `upstream_disabled`; there is no deadline, byte budget or rate limit because nothing is fetched.
+  `upstream_status` with `probe` sends nothing.
+- Added result members: `dry_run` on the two index mutations, `truncated` on `local_index_list`, `errors` and
+  `upstream_disabled` on `fetch_symbols`.
+- Indexes added by `local_index_add` last as long as the process. Start-up indexes come from the configuration and need
+  not be under an allow-read root.
+- A tool path must be absolute. Hit and miss counters are those of the session. `symbol_lookup` hashes a local-index hit
+  on each call, since an index records no hash.
+- Path rule of section 7, not met in full (`mcp.paths`): the final path is resolved again from the path while the handle
+  is held, not taken from the handle (Linux also reads `/proc/self/fd`), and `std` cannot count hard links on Windows
+  without `unsafe`, so a hard link under a root is followed there. On Unix a file with more than one link is refused, but
+  no test covers it yet. An index entry reached through a hard link is not refused on any system.

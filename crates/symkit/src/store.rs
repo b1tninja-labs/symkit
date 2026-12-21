@@ -247,6 +247,21 @@ pub struct FsckReport {
     pub temporaries: usize,
 }
 
+/// What the cache holds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Stats {
+    /// Cached files.
+    pub entries: usize,
+    /// Their total size.
+    pub bytes: u64,
+    /// Negative entries, live or expired.
+    pub negative_entries: usize,
+    /// Quarantined files.
+    pub rejected: usize,
+    /// The earliest modification time of a cached file.
+    pub oldest: Option<SystemTime>,
+}
+
 type Pins = Arc<Mutex<HashMap<PathBuf, usize>>>;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -525,6 +540,19 @@ impl Store {
     ///
     /// [`StoreError::Path`] or [`StoreError::Io`].
     pub fn get(&self, key: &SymbolKey) -> Result<Option<Found>, StoreError> {
+        self.open_entry(key, true)
+    }
+
+    /// As [`Store::get`], but writes nothing: the access time is left as it was.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Path`] or [`StoreError::Io`].
+    pub fn peek(&self, key: &SymbolKey) -> Result<Option<Found>, StoreError> {
+        self.open_entry(key, false)
+    }
+
+    fn open_entry(&self, key: &SymbolKey, touch: bool) -> Result<Option<Found>, StoreError> {
         let entry = Self::entry_dir(key)?;
         let dir = self.inside(&entry)?;
         let (file, path, pin) = {
@@ -542,7 +570,7 @@ impl Store {
         };
         let size = file.metadata()?.len();
         let mut meta = self.read_meta(&entry);
-        if let Some(meta) = &mut meta {
+        if let Some(meta) = meta.as_mut().filter(|_| touch) {
             meta.last_access = self.unix_now();
             // A lost access time only affects eviction order.
             let _ = self.write_small(&Self::meta_path(&entry), &meta.to_json());
@@ -653,6 +681,69 @@ impl Store {
             }
         }
         (found, links)
+    }
+
+    /// Counts what the cache holds. Links are not followed.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Path`] when a cache directory is a link.
+    pub fn stats(&self) -> Result<Stats, StoreError> {
+        let mut stats = Stats::default();
+        for (_, file) in self.entries().0 {
+            let Ok(m) = fs::symlink_metadata(&file) else {
+                continue;
+            };
+            stats.entries += 1;
+            stats.bytes = stats.bytes.saturating_add(m.len());
+            if let Ok(at) = m.modified() {
+                stats.oldest = Some(stats.oldest.map_or(at, |oldest| oldest.min(at)));
+            }
+        }
+        stats.negative_entries = self.negative_files()?.len();
+        stats.rejected = plain_files(&self.inside(Path::new(REJECTED))?).len();
+        Ok(stats)
+    }
+
+    fn negative_files(&self) -> Result<Vec<PathBuf>, StoreError> {
+        Ok(children(&self.inside(Path::new(NEGATIVE))?)
+            .iter()
+            .filter(|d| fs::symlink_metadata(d).is_ok_and(|m| m.is_dir() && !is_link(&m)))
+            .flat_map(|d| plain_files(d))
+            .collect())
+    }
+
+    /// Forgets every negative entry and returns how many there were.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Path`] or [`StoreError::Io`].
+    pub fn clear_all_negative(&self, dry_run: bool) -> Result<usize, StoreError> {
+        let files = self.negative_files()?;
+        if !dry_run {
+            for file in &files {
+                fs::remove_file(file)?;
+            }
+        }
+        Ok(files.len())
+    }
+
+    /// Deletes every quarantined file and returns their number and total size.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Path`] or [`StoreError::Io`].
+    pub fn clear_rejected(&self, dry_run: bool) -> Result<(usize, u64), StoreError> {
+        let (mut count, mut bytes) = (0, 0_u64);
+        for file in plain_files(&self.inside(Path::new(REJECTED))?) {
+            let size = fs::symlink_metadata(&file)?.len();
+            if !dry_run {
+                fs::remove_file(&file)?;
+            }
+            count += 1;
+            bytes = bytes.saturating_add(size);
+        }
+        Ok((count, bytes))
     }
 
     /// Evicts by age, then by least recent access down to 90 percent of the cap. Entries with a reader are kept.
@@ -834,6 +925,32 @@ struct Indexed {
     folded: Option<String>,
 }
 
+/// Bounds of a [`LocalIndex`] scan.
+#[derive(Debug, Clone, Copy)]
+pub struct ScanOptions {
+    /// Larger files are skipped.
+    pub max_file_bytes: u64,
+    /// Files looked at before the scan stops.
+    pub max_files: usize,
+    /// Whether subdirectories are entered.
+    pub recursive: bool,
+    /// Error records kept.
+    pub max_errors: usize,
+}
+
+/// What a scan did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ScanReport {
+    /// Files looked at.
+    pub scanned: usize,
+    /// Files indexed.
+    pub indexed: usize,
+    /// Files looked at and not indexed.
+    pub skipped: usize,
+    /// Root-relative paths of PDBs whose binding key could not be read. These names are untrusted text.
+    pub errors: Vec<String>,
+}
+
 /// A read-only directory of PDBs, keyed by each file's binding key and never by its name.
 pub struct LocalIndex {
     name: String,
@@ -856,10 +973,32 @@ impl LocalIndex {
         max_file_bytes: u64,
         reader: Arc<dyn BindingKeyReader>,
     ) -> Result<Self, StoreError> {
+        let options = ScanOptions {
+            max_file_bytes,
+            max_files: MAX_SCAN_FILES,
+            recursive: true,
+            max_errors: 0,
+        };
+        Ok(Self::scan_with(name, root, options, reader)?.0)
+    }
+
+    /// As [`LocalIndex::scan`], with bounds and a report. `max_files` is held to this crate's own ceiling.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Io`] when the root cannot be resolved.
+    pub fn scan_with(
+        name: &str,
+        root: &Path,
+        options: ScanOptions,
+        reader: Arc<dyn BindingKeyReader>,
+    ) -> Result<(Self, ScanReport), StoreError> {
+        let max_file_bytes = options.max_file_bytes;
+        let max_files = options.max_files.min(MAX_SCAN_FILES);
+        let mut report = ScanReport::default();
         let root = fs::canonicalize(root)?;
         let mut entries: HashMap<SymbolId, Vec<Indexed>> = HashMap::new();
         let mut pending = vec![(root.clone(), 0_usize)];
-        let mut seen = 0_usize;
         while let Some((dir, depth)) = pending.pop() {
             let mut paths = children(&dir);
             paths.sort();
@@ -871,13 +1010,17 @@ impl LocalIndex {
                     continue;
                 }
                 if m.is_dir() {
-                    if depth < MAX_SCAN_DEPTH {
+                    if options.recursive && depth < MAX_SCAN_DEPTH {
                         pending.push((path, depth + 1));
                     }
                     continue;
                 }
-                seen += 1;
-                if seen > MAX_SCAN_FILES || !m.is_file() || m.len() > max_file_bytes {
+                if report.scanned >= max_files {
+                    pending.clear();
+                    break;
+                }
+                report.scanned += 1;
+                if !m.is_file() || m.len() > max_file_bytes {
                     continue;
                 }
                 let Ok(mut file) = open_no_follow(&path) else {
@@ -886,11 +1029,16 @@ impl LocalIndex {
                 if !has_msf_magic(&mut file) || file.seek(SeekFrom::Start(0)).is_err() {
                     continue;
                 }
-                let (Ok(id), Ok(relative)) =
-                    (reader.binding_id(&mut file), path.strip_prefix(&root))
-                else {
+                let Ok(relative) = path.strip_prefix(&root) else {
                     continue;
                 };
+                let Ok(id) = reader.binding_id(&mut file) else {
+                    if report.errors.len() < options.max_errors {
+                        report.errors.push(relpath(relative));
+                    }
+                    continue;
+                };
+                report.indexed += 1;
                 entries.entry(id).or_default().push(Indexed {
                     relative: relative.to_path_buf(),
                     folded: path
@@ -900,13 +1048,15 @@ impl LocalIndex {
                 });
             }
         }
-        Ok(Self {
+        report.skipped = report.scanned - report.indexed;
+        let index = Self {
             name: name.to_owned(),
             root,
             max_file_bytes,
             reader,
             entries: Mutex::new(entries),
-        })
+        };
+        Ok((index, report))
     }
 
     /// The number of indexed files.
@@ -1093,6 +1243,14 @@ fn children(dir: &Path) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
+/// The regular files directly in `dir`, links left out.
+fn plain_files(dir: &Path) -> Vec<PathBuf> {
+    children(dir)
+        .into_iter()
+        .filter(|p| fs::symlink_metadata(p).is_ok_and(|m| m.is_file() && !is_link(&m)))
+        .collect()
+}
+
 /// The file of an entry directory whose name is `name` in any case.
 fn entry_file(dir: &Path, name: &FileName) -> Option<PathBuf> {
     let folded = name.folded();
@@ -1121,6 +1279,15 @@ fn hex(digest: &[u8]) -> String {
         .flat_map(|&b| [b >> 4, b & 15])
         .map(|n| char::from(HEX.get(usize::from(n)).copied().unwrap_or(b'0')))
         .collect()
+}
+
+/// The SHA-256 of the whole of `file`, in lower-case hex.
+///
+/// # Errors
+///
+/// Any error of reading or seeking.
+pub fn sha256_hex(file: &mut File) -> io::Result<String> {
+    hash_of(file)
 }
 
 fn hash_of(file: &mut File) -> io::Result<String> {

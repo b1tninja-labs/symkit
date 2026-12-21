@@ -27,10 +27,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "symkit-cli"
+version = "0.1.0"
+dependencies = [
+ "symkit-mcp",
+ "symkit-net",
+]
+
+[[package]]
 name = "symkit-mcp"
 version = "0.1.0"
 dependencies = [
- "httpkit",
  "jsoncore",
  "symkit",
 ]

@@ -21,7 +21,8 @@ supplying a URL. The Microsoft upstream ships disabled until its terms are read.
 ## Use
 
     # not published: `symkit` is taken on crates.io (own.name in ROADMAP.md)
-    cargo run
+    cargo run -p symkit-cli -- serve --cache <dir> --index private=<dir>
+    cargo run -p symkit-cli -- mcp --cache <dir> --allow-read <dir>
 
 ## Develop
 

@@ -8,7 +8,6 @@ description = "The symkit MCP server"
 publish = false
 
 [dependencies]
-httpkit = { path = "../../../httpkit/crates/httpkit" }
 jsoncore = { path = "../../../jsoncore/crates/jsoncore" }
 symkit = { path = "../symkit" }
 

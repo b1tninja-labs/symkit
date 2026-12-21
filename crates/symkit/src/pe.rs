@@ -120,6 +120,31 @@ pub fn pe_id(time_date_stamp: u32, size_of_image: u32) -> Result<SymbolId, KeyEr
     SymbolId::new(&format!("{time_date_stamp:08X}{size_of_image:X}"))
 }
 
+/// The COFF machine and the debug directory of an image.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DebugSummary {
+    /// The COFF file header's `Machine`.
+    pub machine: u16,
+    /// `(type, size of data)` of each debug directory entry.
+    pub entries: Vec<(u32, u32)>,
+}
+
+/// Reads the machine and the debug directory entries of the image in `file`.
+///
+/// # Errors
+///
+/// [`PeError`] when `pekit` refuses the image or the directory.
+pub fn debug_summary(file: &[u8]) -> Result<DebugSummary, PeError> {
+    let image = Image::parse(file, &Limits::default())?;
+    let entries = image.debug_directory()?.map_or_else(Vec::new, |d| {
+        d.iter().map(|e| (e.kind, e.size_of_data)).collect()
+    });
+    Ok(DebugSummary {
+        machine: image.headers().machine(),
+        entries,
+    })
+}
+
 /// Reads the symbol identity of the image in `file`.
 ///
 /// # Errors
