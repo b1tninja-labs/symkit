@@ -1,0 +1,16 @@
+[package]
+name = "symkit-mcp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The symkit MCP server"
+publish = false
+
+[dependencies]
+httpkit = { path = "../../../httpkit/crates/httpkit" }
+jsoncore = { path = "../../../jsoncore/crates/jsoncore" }
+symkit = { path = "../symkit" }
+
+[lints]
+workspace = true

@@ -1,0 +1,1 @@
+//! The symkit MCP server.
