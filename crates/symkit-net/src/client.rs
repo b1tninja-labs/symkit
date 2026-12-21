@@ -351,10 +351,7 @@ impl Client {
         let framing = if method == "HEAD" || matches!(head.status, 204 | 304) {
             Framing::Length(0)
         } else if head.header("transfer-encoding").is_some() {
-            Framing::Chunked(Box::new(ChunkedDecoder::new(ChunkedLimits {
-                max_body: cap,
-                ..ChunkedLimits::default()
-            })))
+            Framing::Chunked(Box::new(ChunkedDecoder::new(chunk_limits(cap))))
         } else if let Some(length) = head.header("content-length") {
             let first = length.split(',').next().unwrap_or_default().trim();
             Framing::Length(first.parse().map_err(|_| HttpError::Response)?)
@@ -373,5 +370,34 @@ impl Client {
             cap,
             received: 0,
         })
+    }
+}
+
+/// Chunked limits for a body of up to `cap` bytes. `httpkit` counts framing octets over the whole body, so its
+/// default would stop a large PDB sent in small chunks part way; the allowance grows with the cap.
+fn chunk_limits(cap: u64) -> ChunkedLimits {
+    let default = ChunkedLimits::default();
+    ChunkedLimits {
+        max_body: cap,
+        max_chunk_overhead: default
+            .max_chunk_overhead
+            .max(usize::try_from(cap / 64).unwrap_or(usize::MAX)),
+        ..default
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn framing_allowance_covers_a_large_body_in_small_chunks() {
+        let cap = 1 << 30;
+        // 8 KiB chunks cost 8 framing octets each: "2000", CRLF, and the CRLF after the data.
+        assert!(chunk_limits(cap).max_chunk_overhead as u64 > cap / 8192 * 8);
+        assert_eq!(
+            chunk_limits(1024).max_chunk_overhead,
+            ChunkedLimits::default().max_chunk_overhead
+        );
     }
 }
