@@ -9,6 +9,24 @@ const USAGE: &str = "usage:
   symkit serve --cache DIR [--index NAME=DIR]... [--bind 127.0.0.1:8053]
   symkit mcp   --cache DIR [--index NAME=DIR]... [--allow-read DIR]... [--read-only-mcp]";
 
+/// Names the folder that is missing, which the library's i/o error does not.
+fn check_folders(options: &Options) -> Result<(), String> {
+    let indexes = options
+        .indexes
+        .iter()
+        .map(|(name, dir)| (format!("--index {name}"), dir));
+    let roots = options
+        .allow_read
+        .iter()
+        .map(|dir| ("--allow-read".to_owned(), dir));
+    for (flag, dir) in indexes.chain(roots) {
+        if !dir.is_dir() {
+            return Err(format!("{flag}: no such folder: {}", dir.display()));
+        }
+    }
+    Ok(())
+}
+
 /// The options of either command.
 #[derive(Debug, Default)]
 struct Options {
@@ -82,6 +100,7 @@ fn run() -> Result<(), String> {
     };
     let mut options = parse(args).map_err(|e| format!("{e}\n{USAGE}"))?;
     let cache = options.cache.take().ok_or(USAGE)?;
+    check_folders(&options)?;
     serve(options, cache)
 }
 
