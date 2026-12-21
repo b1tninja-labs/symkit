@@ -29,6 +29,8 @@ const ADMIN: &str = "000admin";
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const MAX_SCAN_DEPTH: usize = 16;
 const MAX_SCAN_FILES: usize = 1_000_000;
+/// Refusals remembered at once.
+const MAX_REFUSED: usize = 1024;
 
 /// A readable, seekable byte source.
 pub trait ReadSeek: Read + Seek {}
@@ -305,6 +307,7 @@ pub struct Store {
     sync: fn(&File) -> io::Result<()>,
     pins: Pins,
     sequence: AtomicU64,
+    refused: Mutex<HashMap<PathBuf, SystemTime>>,
 }
 
 impl Store {
@@ -328,6 +331,7 @@ impl Store {
             sync: File::sync_all,
             pins: Pins::default(),
             sequence: AtomicU64::new(0),
+            refused: Mutex::default(),
         })
     }
 
@@ -569,7 +573,15 @@ impl Store {
             (file, path, pin)
         };
         let size = file.metadata()?.len();
-        let mut meta = self.read_meta(&entry);
+        // Nothing is served, or said to match, on the strength of where it lies: the key is read from the open file
+        // every time. A file that fails is a miss, and `put` or `fsck` quarantines it.
+        let mut file = file;
+        if size > self.config.max_file_bytes || self.check(key, &mut file).is_err() {
+            return Ok(None);
+        }
+        file.seek(SeekFrom::Start(0))?;
+        // A record of another size describes another file.
+        let mut meta = self.read_meta(&entry).filter(|m| m.size == size);
         if let Some(meta) = meta.as_mut().filter(|_| touch) {
             meta.last_access = self.unix_now();
             // A lost access time only affects eviction order.
@@ -633,12 +645,43 @@ impl Store {
             .ok_or(StoreError::Path)
     }
 
-    /// Forgets the negative entry of `key`, and its miss count.
+    /// Whether content offered for `key` failed verification less than [`Config::negative_ttl`] ago, so that the
+    /// same download is not made for every request. Held in memory: a restart forgets it.
+    #[must_use]
+    pub fn refused(&self, key: &SymbolKey) -> bool {
+        let Ok(entry) = Self::entry_dir(key) else {
+            return false;
+        };
+        let now = self.clock.now();
+        lock(&self.refused)
+            .get(&entry)
+            .is_some_and(|until| *until > now)
+    }
+
+    /// Records that content offered for `key` failed verification.
+    pub fn record_rejected(&self, key: &SymbolKey) {
+        let now = self.clock.now();
+        let (Ok(entry), Some(until)) = (
+            Self::entry_dir(key),
+            now.checked_add(self.config.negative_ttl),
+        ) else {
+            return;
+        };
+        let mut refused = lock(&self.refused);
+        refused.retain(|_, until| *until > now);
+        if refused.len() >= MAX_REFUSED {
+            refused.clear();
+        }
+        refused.insert(entry, until);
+    }
+
+    /// Forgets the negative entry of `key`, its miss count and any refusal.
     ///
     /// # Errors
     ///
     /// [`StoreError::Path`] or [`StoreError::Io`].
     pub fn clear_negative(&self, key: &SymbolKey) -> Result<(), StoreError> {
+        lock(&self.refused).remove(&Self::entry_dir(key)?);
         match fs::remove_file(self.inside(&Self::negative_path(key)?)?) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e.into()),
             _ => Ok(()),
@@ -721,6 +764,7 @@ impl Store {
     pub fn clear_all_negative(&self, dry_run: bool) -> Result<usize, StoreError> {
         let files = self.negative_files()?;
         if !dry_run {
+            lock(&self.refused).clear();
             for file in &files {
                 fs::remove_file(file)?;
             }
@@ -916,6 +960,14 @@ impl Cache for Store {
     fn clear_negative(&self, key: &SymbolKey) {
         // A negative entry that cannot be removed only expires later.
         let _ = Store::clear_negative(self, key);
+    }
+
+    fn refused(&self, key: &SymbolKey) -> bool {
+        Store::refused(self, key)
+    }
+
+    fn record_rejected(&self, key: &SymbolKey) {
+        Store::record_rejected(self, key);
     }
 }
 

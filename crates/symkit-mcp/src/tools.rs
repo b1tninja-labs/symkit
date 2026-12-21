@@ -198,6 +198,14 @@ impl Cache for Offline {
         self.0.record_miss(key).ok()
     }
 
+    fn refused(&self, key: &SymbolKey) -> bool {
+        self.0.refused(key)
+    }
+
+    fn record_rejected(&self, key: &SymbolKey) {
+        self.0.record_rejected(key);
+    }
+
     fn clear_negative(&self, key: &SymbolKey) {
         Cache::clear_negative(&*self.0, key);
     }

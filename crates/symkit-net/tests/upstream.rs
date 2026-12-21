@@ -489,13 +489,18 @@ impl Drop for Temp {
 
 /// The status, head and content of one request to the symbol server.
 fn ask(server: SocketAddr, method: &str, name: &str) -> (u16, String, Vec<u8>) {
+    ask_with(server, method, name, "")
+}
+
+/// As [`ask`], with further field lines.
+fn ask_with(server: SocketAddr, method: &str, name: &str, fields: &str) -> (u16, String, Vec<u8>) {
     let mut stream = TcpStream::connect(server).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(30)))
         .unwrap();
     write!(
         stream,
-        "{method} /{name}/{id}/{name} HTTP/1.1\r\nHost: localhost:{port}\r\nConnection: close\r\n\r\n",
+        "{method} /{name}/{id}/{name} HTTP/1.1\r\nHost: localhost:{port}\r\nConnection: close\r\n{fields}\r\n",
         id = id(),
         port = server.port()
     )
@@ -546,7 +551,11 @@ fn row_up_write_through() {
     assert!(!temp.entry("other.pdb").exists());
     assert_eq!(temp.count(".rejected"), 1);
     assert_eq!(ask(server, "GET", "other.pdb").0, 502);
-    assert_eq!(fake.hits(), 3);
+    assert_eq!(
+        fake.hits(),
+        2,
+        "a refused file is not downloaded again at once"
+    );
 
     // A cut download leaves nothing behind.
     assert_eq!(ask(server, "GET", "cut.pdb").0, 502);
@@ -556,17 +565,17 @@ fn row_up_write_through() {
     // Only a 404 is remembered.
     assert_eq!(ask(server, "GET", "gone.pdb").0, 404);
     assert_eq!(ask(server, "GET", "gone.pdb").0, 404);
-    assert_eq!(fake.hits(), 5);
+    assert_eq!(fake.hits(), 4);
     let fresh = Temp::new();
     let server = fresh.serve(settings(&fake), PATIENCE);
     assert_eq!(ask(server, "GET", "broken.pdb").0, 502);
     assert_eq!(ask(server, "GET", "broken.pdb").0, 502);
-    assert_eq!(fake.hits(), 7);
+    assert_eq!(fake.hits(), 6);
 
     // What cannot be verified is not asked for.
     assert_eq!(ask(server, "GET", "image.dll").0, 404);
     assert_eq!(ask(server, "GET", "a.pd_").0, 404);
-    assert_eq!(fake.hits(), 7);
+    assert_eq!(fake.hits(), 6);
 }
 
 /// Eight requests for one key at once.
@@ -685,4 +694,22 @@ fn row_up_loopback_only() {
             "{bind} {allow}"
         );
     }
+}
+
+#[test]
+fn row_sec_loopback_rebind_no_cors_requests_from_other_sites() {
+    let fake = Fake::start(|_| Answer::ok(&pdb(GUID)));
+    let temp = Temp::new();
+    let server = temp.serve(settings(&fake), PATIENCE);
+    let status = |site: &str| {
+        let fields = format!("Sec-Fetch-Site: {site}\r\nSec-Fetch-Mode: no-cors\r\n");
+        ask_with(server, "GET", "a.pdb", &fields).0
+    };
+    assert_eq!(status("cross-site"), 403);
+    assert_eq!(status("same-site"), 403);
+    assert_eq!(fake.hits(), 0, "nothing was fetched for them");
+    assert_eq!(status("none"), 200);
+    assert_eq!(status("same-origin"), 200);
+    assert_eq!(ask(server, "GET", "a.pdb").0, 200);
+    assert_eq!(status("cross-site"), 403, "a cached file is refused too");
 }

@@ -58,7 +58,7 @@ redirect was followed and no file was downloaded; the storage hosts were never c
 | `HEAD` of `ntdll.pdb`, `kernel32.pdb`, `ntkrnlmp.pdb` | 405 |
 
 The four `Location` hosts were `vsblobprodscussu5shard85`, `shard21`, `shard61` and `shard66` (same prefix), under
-`.blob.core.windows.net`. The default redirect allow-list is that pattern and nothing else; another region would be
+`.blob.core.windows.net`. The default redirect allow-list is that pattern with two digits and nothing else; another region would be
 refused and the refused host named on standard error. symkit sends only `GET`.
 
 `msdocs_search` found no statement of a required `User-Agent` or of the redirect behaviour.

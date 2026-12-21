@@ -17,8 +17,8 @@ use crate::trust::Anchors;
 pub const MSDL_BASE: &str = "https://msdl.microsoft.com/download/symbols";
 
 /// The hosts `msdl` redirected to when measured on 2026-12-21 (`docs/sources.md`): shards 21, 61, 66 and 85 of one
-/// set, `#` standing for the number. Another region would be refused, and named on standard error.
-pub const MSDL_REDIRECT_HOSTS: &[&str] = &["vsblobprodscussu5shard#.blob.core.windows.net"];
+/// set, `##` standing for the two digits. Another region would be refused, and named on standard error.
+pub const MSDL_REDIRECT_HOSTS: &[&str] = &["vsblobprodscussu5shard##.blob.core.windows.net"];
 
 /// Names this program. What the public server expects of a client is unconfirmed (`docs/protocol.md` row 21).
 pub const USER_AGENT: &str = concat!("symkit/", env!("CARGO_PKG_VERSION"));

@@ -131,8 +131,12 @@ pub trait Cache {
     fn negative_until(&self, key: &SymbolKey) -> Option<SystemTime>;
     /// Records a miss by every upstream and returns the expiry.
     fn record_miss(&self, key: &SymbolKey) -> Option<SystemTime>;
-    /// Forgets the negative entry.
+    /// Forgets the negative entry, and any refusal.
     fn clear_negative(&self, key: &SymbolKey);
+    /// Whether content offered for the key failed verification recently, so that it is not fetched again yet.
+    fn refused(&self, key: &SymbolKey) -> bool;
+    /// Records that content offered for the key failed verification.
+    fn record_rejected(&self, key: &SymbolKey);
 }
 
 /// What an upstream answered.
@@ -344,6 +348,9 @@ impl Resolver {
 
     /// The upstreams in order, writing through the cache. A miss is recorded only when every one of them said 404.
     fn ask(&self, key: &SymbolKey, budget: &Budget) -> Answer {
+        if self.cache.refused(key) {
+            return self.failed(FetchError::Rejected);
+        }
         let mut all_not_found = true;
         let mut failure = None;
         for upstream in &self.upstreams {
@@ -361,7 +368,10 @@ impl Resolver {
                             StoreError::Io(e) if e.kind() == io::ErrorKind::FileTooLarge => {
                                 FetchError::TooLarge
                             }
-                            StoreError::Rejected(_) => FetchError::Rejected,
+                            StoreError::Rejected(_) => {
+                                self.cache.record_rejected(key);
+                                FetchError::Rejected
+                            }
                             StoreError::Io(_) | StoreError::Path => FetchError::Failed,
                         });
                     }

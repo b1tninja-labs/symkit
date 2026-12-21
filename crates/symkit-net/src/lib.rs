@@ -74,6 +74,11 @@ pub struct Config {
     pub idle_timeout: Duration,
     /// The longest a write may block on a client that does not read.
     pub write_timeout: Duration,
+    /// How long a connection may last before it has to be earning more time by [`Config::min_rate`]. Time the server
+    /// spends finding or fetching a file is not counted.
+    pub connection_time: Duration,
+    /// Bytes a client takes that earn one more second of [`Config::connection_time`].
+    pub min_rate: u64,
     /// The upstream asked for what is held nowhere else. `None`, the default, contacts no host. Refused together
     /// with [`Config::allow_non_loopback`]: this server does not pass an upstream's files on to other machines.
     pub upstream: Option<upstream::Settings>,
@@ -98,6 +103,8 @@ impl Config {
             head_timeout: Duration::from_secs(10),
             idle_timeout: Duration::from_secs(15),
             write_timeout: Duration::from_secs(30),
+            connection_time: Duration::from_secs(120),
+            min_rate: 256 << 10,
             upstream: None,
             fetch_timeout: symkit::resolver::DEFAULT_FETCH_TIMEOUT,
         }

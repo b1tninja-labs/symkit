@@ -211,27 +211,30 @@ fn token_bucket_follows_the_injected_clock() {
 
 #[test]
 fn a_numbered_storage_host_matches_digits_only() {
-    let policy = RedirectPolicy::new(["shard#.blob.example.net"]).expect("a numbered entry parses");
+    let policy =
+        RedirectPolicy::new(["shard##.blob.example.net"]).expect("a numbered entry parses");
     let from = HttpsUrl::parse("https://front.example.net/a").expect("a URL");
     let follow = |host: &str| policy.follow(&from, 302, &format!("https://{host}/b"), 0);
     assert!(follow("shard21.blob.example.net").is_ok());
-    assert!(follow("SHARD7.blob.example.net").is_ok());
+    assert!(follow("SHARD07.blob.example.net").is_ok());
     for refused in [
         "shard.blob.example.net",
         "shardx1.blob.example.net",
-        "shard1x.blob.example.net",
-        "shard1.evil.blob.example.net",
-        "evilshard1.blob.example.net",
-        "shard1.blob.example.net.evil.org",
+        "shard1.blob.example.net",
+        "shard123.blob.example.net",
+        "shard12x.blob.example.net",
+        "shard12.evil.blob.example.net",
+        "evilshard12.blob.example.net",
+        "shard12.blob.example.net.evil.org",
     ] {
         assert!(follow(refused).is_err(), "{refused}");
     }
-    assert!(follow("shard1.blob.example.net:8443").is_err());
+    assert!(follow("shard12.blob.example.net:8443").is_err());
     for bad in [
         "#.blob.example.net",
         "a#.net",
         "a.b#.example.net",
-        "a##.blob.example.net",
+        "a#b#.blob.example.net",
     ] {
         assert!(RedirectPolicy::new([bad]).is_err(), "{bad}");
     }

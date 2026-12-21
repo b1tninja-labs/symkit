@@ -468,3 +468,42 @@ fn row_store_fsck() {
 fn row_store_elf_macho() {
     panic!("row not built: store.elf-macho; implement it and remove #[ignore]");
 }
+
+#[test]
+fn a_cached_file_is_verified_before_it_is_served() {
+    let temp = Temp::new();
+    let clock = FakeClock::new();
+    let store = open(&temp.0, &clock);
+    let k = key("a.pdb", &id(2));
+    put(&store, &k, &pdb(&id(2), "")).unwrap();
+    let path = temp.0.join("a.pdb").join(id(2)).join("a.pdb");
+    for planted in [b"plain text".to_vec(), pdb(&id(1), ""), pdb("zz", "")] {
+        std::fs::write(&path, planted).unwrap();
+        assert!(store.get(&k).unwrap().is_none());
+        assert!(store.peek(&k).unwrap().is_none());
+    }
+    // A record of another size is not quoted for the file that is there.
+    std::fs::write(&path, pdb(&id(2), "longer than before")).unwrap();
+    let found = store.get(&k).unwrap().unwrap();
+    assert_eq!((found.sha256, found.upstream), (None, None));
+    // A new download replaces a planted file.
+    std::fs::write(&path, b"plain text").unwrap();
+    put(&store, &k, &pdb(&id(2), "")).unwrap();
+    assert_eq!(read(&store, &k).unwrap(), pdb(&id(2), ""));
+}
+
+#[test]
+fn a_refusal_is_remembered_for_a_bounded_time() {
+    let temp = Temp::new();
+    let clock = FakeClock::new();
+    let store = open(&temp.0, &clock);
+    let k = key("a.pdb", &id(2));
+    assert!(!store.refused(&k));
+    store.record_rejected(&k);
+    assert!(store.refused(&k));
+    clock.advance(HOUR + HOUR);
+    assert!(!store.refused(&k));
+    store.record_rejected(&k);
+    store.clear_negative(&k).unwrap();
+    assert!(!store.refused(&k));
+}

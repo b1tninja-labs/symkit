@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use symkit::key::{FileName, SymbolId, SymbolKey};
 use symkit::pdb::{BIG_MAGIC, pdb_id};
-use symkit::store::{BindingKeyReader, ReadSeek, Store, SystemClock, Unreadable};
+use symkit::store::{Store, SystemClock};
 use symkit_net::{BindError, Config, IndexConfig, Server};
 
 const PAGE: usize = 512;
@@ -91,15 +91,6 @@ fn pdb(tail: usize) -> Vec<u8> {
     file[..head.len()].copy_from_slice(&head);
     file.extend((0..tail).map(|i| u8::try_from(i % 251).unwrap()));
     file
-}
-
-/// Binds any cached file to one id.
-struct Fake;
-
-impl BindingKeyReader for Fake {
-    fn binding_id(&self, _: &mut dyn ReadSeek) -> Result<SymbolId, Unreadable> {
-        SymbolId::new("123456789A").map_err(|_| Unreadable)
-    }
 }
 
 fn id() -> String {
@@ -219,16 +210,25 @@ fn row_http_get_head() {
         &temp.cache(),
         symkit::store::Config::default(),
         Box::new(SystemClock),
-        Arc::new(Fake),
+        Arc::new(symkit::pdb::PdbKeyReader),
     )
     .unwrap();
+    // The index answers for this id whatever the name, so the cache is asked through a server without one.
     let cached = SymbolKey {
-        file: FileName::new("a b.dll").unwrap(),
-        id: SymbolId::new("123456789A").unwrap(),
+        file: FileName::new("a b.pdb").unwrap(),
+        id: SymbolId::new(&id).unwrap(),
     };
-    store.put(&cached, &mut &b"MZ cached"[..], "test").unwrap();
-    let got = get(address, "/a%20b.dll/123456789A/a%20b.dll");
-    assert_eq!((got.status, got.body.as_slice()), (200, &b"MZ cached"[..]));
+    store.put(&cached, &mut pdb(7).as_slice(), "test").unwrap();
+    let mut without_index = temp.config();
+    without_index.indexes.clear();
+    let cache_only = start(without_index);
+    let path = format!("/a%20b.pdb/{id}/a%20b.pdb");
+    let got = get(cache_only, &path);
+    assert_eq!((got.status, got.body == pdb(7)), (200, true));
+    // What is merely lying in the cache is not served.
+    let planted = temp.cache().join("a b.pdb").join(&id).join("a b.pdb");
+    std::fs::write(&planted, b"plain text").unwrap();
+    assert_eq!(get(cache_only, &path).status, 404);
     let negative = SymbolKey {
         file: FileName::new("app.pdb").unwrap(),
         id: SymbolId::new(&id).unwrap(),
@@ -454,4 +454,41 @@ fn row_http_no_ptr() {
     assert_eq!(get(indexed, &url()).status, 200);
     let pointer = format!("/file.PTR/{id}/file.PTR");
     assert_eq!(get(indexed, &pointer).status, 404);
+}
+
+#[test]
+fn row_sec_limits_a_slow_client_is_cut_off() {
+    let temp = Temp::new();
+    let file = pdb(32 << 20);
+    std::fs::write(temp.0.join("index").join("app.pdb"), &file).unwrap();
+    let mut config = temp.config();
+    config.connection_time = Duration::from_secs(1);
+    config.min_rate = 1 << 30;
+    let server = Server::bind(config).unwrap();
+    let address = server.local_addr();
+    std::thread::spawn(move || server.serve());
+
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    write!(
+        stream,
+        "GET {} HTTP/1.1\r\nHost: localhost:{}\r\n\r\n",
+        url(),
+        address.port()
+    )
+    .unwrap();
+    // Takes a little all the time, so that no single write waits long, and far longer in all than the connection has.
+    let mut got = Vec::new();
+    let mut piece = vec![0; 256 << 10];
+    // The end may arrive as a reset.
+    while let Ok(n @ 1..) = stream.read(&mut piece) {
+        got.extend_from_slice(&piece[..n]);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(got.len() < file.len(), "{} of {}", got.len(), file.len());
+
+    // A client that keeps up gets all of it.
+    assert!(get(address, &url()).body == file);
 }

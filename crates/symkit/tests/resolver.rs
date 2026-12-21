@@ -103,6 +103,12 @@ impl Cache for FakeCache {
         world.log.push("clear".to_owned());
         world.negative = None;
     }
+
+    fn refused(&self, _: &SymbolKey) -> bool {
+        false
+    }
+
+    fn record_rejected(&self, _: &SymbolKey) {}
 }
 
 struct FakeUpstream(Shared, usize, &'static str);

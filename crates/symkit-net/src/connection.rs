@@ -49,6 +49,14 @@ impl Cache for SharedCache {
     fn clear_negative(&self, key: &SymbolKey) {
         Cache::clear_negative(&*self.0, key);
     }
+
+    fn refused(&self, key: &SymbolKey) -> bool {
+        Cache::refused(&*self.0, key)
+    }
+
+    fn record_rejected(&self, key: &SymbolKey) {
+        Cache::record_rejected(&*self.0, key);
+    }
 }
 
 struct SharedIndex(Arc<LocalIndex>);
@@ -106,9 +114,12 @@ fn configure(shared: &Shared) -> ConnConfig {
 }
 
 pub(crate) fn run(shared: &Shared, mut stream: TcpStream) -> io::Result<()> {
-    stream.set_write_timeout(Some(shared.config.write_timeout))?;
     let mut conn = Connection::new(configure(shared), Transport::Plain);
     let started = Instant::now();
+    // What the connection may use: a fixed time, more for every byte the client takes, and whatever the server itself
+    // spends answering. A client that reads or writes slower than that is cut off, which frees its slot.
+    let mut sent = 0_u64;
+    let mut excused = Duration::ZERO;
     let mut input = [0_u8; 4096];
     let (mut at, mut end) = (0, 0);
     let mut output = vec![0; CHUNK];
@@ -141,7 +152,9 @@ pub(crate) fn run(shared: &Shared, mut stream: TcpStream) -> io::Result<()> {
                     if let Some(head) = request.take() {
                         served = served.saturating_add(1);
                         let last = served >= shared.config.max_requests;
+                        let asked = Instant::now();
                         body = respond(shared, &mut conn, &head, last).map_err(io::Error::other)?;
+                        excused = excused.saturating_add(asked.elapsed());
                     }
                 }
                 // The connection has queued its own answer.
@@ -162,7 +175,8 @@ pub(crate) fn run(shared: &Shared, mut stream: TcpStream) -> io::Result<()> {
             if n == 0 {
                 break;
             }
-            stream.write_all(output.get(..n).unwrap_or_default())?;
+            let piece = output.get(..n).unwrap_or_default();
+            send(shared, &mut stream, piece, (started, excused), &mut sent)?;
             progressed = true;
             conn.on_time(started.elapsed());
         }
@@ -182,11 +196,11 @@ pub(crate) fn run(shared: &Shared, mut stream: TcpStream) -> io::Result<()> {
         if ended || at < end {
             return Ok(());
         }
-        let wait = conn
-            .next_deadline()
-            .map_or(shared.config.idle_timeout, |due| {
-                due.at.saturating_sub(started.elapsed())
-            });
+        let due = conn.next_deadline().map(|due| due.at);
+        let wait = due.map_or(shared.config.idle_timeout, |at| {
+            at.saturating_sub(started.elapsed())
+        });
+        let wait = wait.min(time_left(shared, started, sent, excused)?);
         stream.set_read_timeout(Some(wait.max(Duration::from_millis(1))))?;
         match stream.read(&mut input) {
             Ok(0) => {
@@ -208,6 +222,47 @@ pub(crate) fn run(shared: &Shared, mut stream: TcpStream) -> io::Result<()> {
             Err(e) => return Err(e),
         }
     }
+}
+
+/// Writes all of `rest`, within what is left of the connection's time.
+fn send(
+    shared: &Shared,
+    stream: &mut TcpStream,
+    mut rest: &[u8],
+    (started, excused): (Instant, Duration),
+    sent: &mut u64,
+) -> io::Result<()> {
+    while !rest.is_empty() {
+        let left = time_left(shared, started, *sent, excused)?;
+        stream.set_write_timeout(Some(left.min(shared.config.write_timeout)))?;
+        let written = match stream.write(rest) {
+            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+            Ok(written) => written,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        *sent = sent.saturating_add(written as u64);
+        rest = rest.get(written..).unwrap_or_default();
+    }
+    Ok(())
+}
+
+/// The time the connection still has, or `TimedOut`.
+fn time_left(
+    shared: &Shared,
+    started: Instant,
+    sent: u64,
+    excused: Duration,
+) -> io::Result<Duration> {
+    let earned = Duration::from_secs(sent / shared.config.min_rate.max(1));
+    shared
+        .config
+        .connection_time
+        .saturating_add(earned)
+        .saturating_add(excused)
+        .checked_sub(started.elapsed())
+        .filter(|left| !left.is_zero())
+        .ok_or_else(|| io::ErrorKind::TimedOut.into())
 }
 
 /// A short plain-text answer.
@@ -253,7 +308,17 @@ fn admit(shared: &Shared, head: &RequestHead) -> Result<(), RequestError> {
         .filter(|(name, _)| name == "origin")
         .map(|(_, value)| value.as_str())
         .collect();
-    shared.guard.check(host.as_slice(), &origins, false)
+    shared.guard.check(host.as_slice(), &origins, false)?;
+    // A browser's no-cors request (an image or a script tag) carries no `Origin`, but says where it comes from
+    // (Fetch Metadata Request Headers section 2.3). Values it does not define are ignored, as it asks. A debugger sends
+    // no such field.
+    let foreign = head.headers.iter().any(|(name, value)| {
+        name == "sec-fetch-site" && matches!(value.trim(), "cross-site" | "same-site")
+    });
+    if foreign && origins.is_empty() {
+        return Err(RequestError::Origin);
+    }
+    Ok(())
 }
 
 /// `/<file>/<id>/<file>`, and nothing else. A pointer file is never a key.

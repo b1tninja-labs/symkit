@@ -71,7 +71,7 @@ The HTTP rows are **[C]** from the RFCs; which of them Microsoft's server actual
 
 **symkit policy:** upstream requests send `symkit/<version>`, never a browser string; the server answered it (row 21 is
 still unconfirmed as to what it expects). A redirect from the upstream is followed only to a host on the allow-list (an
-exact name, or one with `#` for a run of digits in the first label; scheme `https`; at most 3 hops; no credentials
+exact name, or one with one `#` per digit in the first label; scheme `https`; at most 3 hops; no credentials
 forwarded). The default list is the one measured storage host pattern, and `--redirect-host` adds to it.
 
 ## 5. Integrity: what a returned file must satisfy

@@ -371,19 +371,22 @@ fn check_path(path_and_query: &str) -> Result<(), UrlError> {
 #[derive(Debug, Clone)]
 enum Allowed {
     Exact(Host),
-    /// A name with one run of digits between two fixed parts, for a numbered set of storage hosts.
-    Numbered(String, String),
+    /// A name with a fixed number of digits between two fixed parts, for a numbered set of storage hosts.
+    Numbered(String, String, usize),
 }
 
 impl Allowed {
-    /// `#` in an entry stands for the digits. It must be in the first label, which needs a fixed start, and at least
-    /// two whole labels must follow that label.
+    /// Each `#` of one run in an entry stands for one digit. The run must be in the first label, which needs a fixed
+    /// start, and at least two whole labels must follow that label.
     fn parse(entry: &str) -> Option<(Self, u16)> {
         let Some((before, after)) = entry.split_once('#') else {
             let (host, port) = parse_authority(entry)?;
             return Some((Self::Exact(host), port.unwrap_or(443)));
         };
-        let (host, port) = parse_authority(&format!("{before}0{after}"))?;
+        let rest = after.trim_start_matches('#');
+        let count = 1 + after.len() - rest.len();
+        let after = rest;
+        let (host, port) = parse_authority(&format!("{before}{}{after}", "0".repeat(count)))?;
         let Host::Name(name) = host else {
             return None;
         };
@@ -391,10 +394,10 @@ impl Allowed {
         if before.is_empty() || before.contains('.') || after.contains('#') {
             return None;
         }
-        let (start, end) = (name.get(..digit)?, name.get(digit + 1..)?);
+        let (start, end) = (name.get(..digit)?, name.get(digit + count..)?);
         (end.split_once('.')?.1.contains('.')).then(|| {
             (
-                Self::Numbered(start.to_owned(), end.to_owned()),
+                Self::Numbered(start.to_owned(), end.to_owned(), count),
                 port.unwrap_or(443),
             )
         })
@@ -403,11 +406,11 @@ impl Allowed {
     fn admits(&self, host: &Host) -> bool {
         match (self, host) {
             (Self::Exact(allowed), _) => allowed == host,
-            (Self::Numbered(start, end), Host::Name(name)) => name
+            (Self::Numbered(start, end, count), Host::Name(name)) => name
                 .strip_prefix(start.as_str())
                 .and_then(|rest| rest.strip_suffix(end.as_str()))
                 .is_some_and(|digits| {
-                    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+                    digits.len() == *count && digits.bytes().all(|b| b.is_ascii_digit())
                 }),
             (Self::Numbered(..), Host::Ip(_)) => false,
         }
@@ -422,7 +425,7 @@ pub struct RedirectPolicy {
 
 impl RedirectPolicy {
     /// Builds the allow-list from `host` or `host:port` entries (port 443 when absent). Matching is exact, with no
-    /// subdomains; the one pattern is `#` for a run of digits inside the first label (`shard#.example.net`).
+    /// subdomains; the one pattern is one `#` per digit inside the first label (`shard##.example.net`).
     ///
     /// # Errors
     ///

@@ -154,7 +154,7 @@ impl Checker {
             &Limits::default(),
             |candidate| {
                 let path = candidate.path();
-                let verdict = anchors.get(candidate.anchor).map_or(Ok(()), |anchor| {
+                let verdict = judge(anchors.get(candidate.anchor), |anchor| {
                     validate(&path, anchor, &inputs, &verifier, &AssumeNotRevoked).map(drop)
                 });
                 (verdict, ())
@@ -226,5 +226,31 @@ impl Authenticator for Checker {
                 Distrust::BadSignature => Alert::DecryptError,
             }),
         }
+    }
+}
+
+/// The verdict on a candidate path. One that names no anchor is refused.
+fn judge<A>(
+    anchor: Option<A>,
+    check: impl FnOnce(A) -> Result<(), certpath::Error>,
+) -> Result<(), certpath::Error> {
+    anchor.map_or(
+        Err(certpath::Error {
+            step: Step::Inputs,
+            index: 0,
+            reason: Reason::EmptyPath,
+        }),
+        check,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::judge;
+
+    #[test]
+    fn a_path_without_an_anchor_is_refused() {
+        assert!(judge(None::<()>, |()| Ok(())).is_err());
+        assert!(judge(Some(()), |()| Ok(())).is_ok());
     }
 }
