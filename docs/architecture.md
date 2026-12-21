@@ -101,7 +101,9 @@ truth, and `symkit cache fsck` rebuilds the rest from the tree.
 - Verification: size cap (default 2 GiB; the cap is checked against `Content-Length` and against bytes actually read, as a
   server may lie); MSF magic; PDBI GUID and age equal to the requested id (`protocol.md` rows 26 to 28). A file that
   passes the magic but fails the binding key moves to `.rejected/` and counts against the upstream's health.
-- Age handling: the requested id's age must equal the PDBI age. A PDB whose PDBI age is greater than the requested age is
+- Age handling: the requested id's age must equal the DBI header age (the PDB information stream age when there is no
+  DBI stream), because that is what the image's debug directory records; the information stream age can be ahead of it
+  (measured, `sources.md`). A PDB whose PDBI age is greater than the requested age is
   recorded as a distinct reason (`age-newer`) and rejected in strict mode (default), so the policy is visible; whether to
   relax it is `own.age-policy`.
 - A non-PDB file (an image, `.dbg`) has no binding key to check for the PDB case; images are verified by the PE header's

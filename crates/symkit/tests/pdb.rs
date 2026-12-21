@@ -184,8 +184,14 @@ fn row_pdb_binding_key() {
     let got = key(&pdb(20_000_404, 3, 9)).unwrap();
     assert_eq!(got.version, 20_000_404);
     assert_eq!(got.signature, 0x5566_7788);
-    assert_eq!(got.age, 3, "the PDBI age wins over the DBI age");
+    assert_eq!(got.age, 3);
     assert_eq!(got.dbi_age, Some(9));
+    let id = got.id().unwrap();
+    assert!(
+        id.as_str().ends_with('9'),
+        "the lookup id uses the DBI age: {}",
+        id.as_str()
+    );
     assert_eq!(got.guid, Some(GUID));
     assert!(got.id().is_some());
 

@@ -3,6 +3,7 @@
 Researched 2026-12-20. Every statement carries one of three tags, and nothing untagged is a claim:
 
 - **[C]** confirmed in a document `primarysource` serves, cited by ref (`msdocs:`, `RFC`).
+- **[M]** measured on real files, recorded in `sources.md`
 - **[W]** read on a Microsoft Learn page through the web fetch tool, not through `primarysource`: lower grade, cited by URL
   and `updated_at` (see `sources.md`).
 - **[U]** `unconfirmed (from memory)`. It may be right; no row may be marked `[ok]` on it until a source is read
@@ -30,8 +31,8 @@ user-agent behaviour of the public server, RSDS layout, and portable PDBs. `open
 
 | # | Statement | Tag |
 |---|---|---|
-| 6 | PDB id = the PDB's GUID as 32 hex digits, uppercase, no dashes, followed by the age in hex with no padding. | [U] |
-| 7 | The GUID text is the in-memory field order of a Windows GUID (a 4-byte, two 2-byte, then 8 single bytes), so the first three groups are byte-swapped relative to the on-disk byte order of a PDB's `unique_guid` read as 16 plain bytes. The conversion is a test row, not a comment. | [U]; the field is [C] below |
+| 6 | PDB id = the PDB's GUID as 32 hex digits, uppercase, no dashes, followed by the age in hex with no padding. The age is the image debug directory's, which in a PDB is the DBI header age, not the information stream age. | [M] 27 public Windows PDBs, 2026-12-21 (`sources.md`); padding of ages above 9 and server case rules not measured |
+| 7 | The 16 stored GUID bytes are written as a `u32` and two `u16`, little-endian, then eight bytes in order. | [M] folder names of 27 public Windows PDBs matched, 2026-12-21 (`sources.md`) |
 | 8 | PE image id = `TimeDateStamp` as 8 hex digits followed by `SizeOfImage` in hex, unpadded. The documented example folders are lowercase (`37cdb03962040`, `37a8f40e2`: stamp `37a8f40e`, size `2`), so unpadded size is shown; the case a client sends and the server accepts is not stated. | [C] shape from `msdocs:symbol-storage-format` examples; padding and case rules [U] |
 | 9 | `TimeDateStamp` is a field of the COFF file header and `SizeOfImage` of the optional-header Windows-specific fields. | [C] `msdocs:pe-format§coff-file-header-object-and-image`, `§optional-header-windows-specific-fields-image-only` |
 | 10 | A reproducible-build image (debug type 16) fills date/time fields with a hash of the content, so the stamp is not a time. The id is still formed from the header fields as stored. | [C] `msdocs:pe-format§debug-type` |
@@ -82,7 +83,7 @@ default baked in from memory.
 | 25 | The CodeView record for a PDB 7.0 binding is `RSDS`, a 16-byte GUID, a 4-byte age and a NUL-terminated PDB path. | [U] (the RSDS layout is not in `msdocs`; `pdb-rs` pages search returned no hit) |
 | 26 | A PDB is an MSF; the Big MSF magic is the 32 bytes `Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0`; the header then holds `page_size` (a power of 2 from 512 to 65536), `active_fpm`, `num_pages`, `stream_dir_size`. | [C] `msdocs:pdb-msf§msf-file-header` (non-authoritative collection; the same page warns its worked example disagrees with its structure on `big_stream_pages_map`: 0x34, not 0x3C) |
 | 27 | The PDB Information Stream is fixed stream 1; its header is `version`, `signature`, `age`, then `unique_guid` for version `PDBImpvVC70` (20000404) and later. That is the binding key. | [C] `msdocs:pdb-pdbi_stream§pdb-information-stream-fixed-stream-1` (non-authoritative collection) |
-| 28 | The DBI stream's `age` should equal the PDBI `age`; a tool reads the PDBI value if they differ. | [C] `msdocs:pdb-dbi_stream§age` (search snippet, non-authoritative) |
+| 28 | The DBI stream's `age` should equal the PDBI `age`; a tool reads the PDBI value if they differ. | [C] `msdocs:pdb-dbi_stream§age` (search snippet, non-authoritative) For the lookup id symkit uses the DBI age instead (row 6, measured), since public PDBs have the information stream age ahead of the image's. |
 | 29 | A portable PDB (managed code) is a different container with its own id and is out of the first release. | [U] |
 
 **symkit policy:** a file is served as `verified` only if (a) its first 32 bytes are the MSF magic and (b) the PDBI

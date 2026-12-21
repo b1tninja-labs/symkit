@@ -31,3 +31,15 @@ public server's redirect and user-agent behaviour, and measurements against the 
 The owner's other agent is populating `D:\temp\claude\s\783438191693\scratchpad\symcache` in a two-tier layout. Its
 directory names and a sample of its `refs`/`index2`-style files are evidence for the id and layout rows. They were
 **not** read or touched here, by instruction.
+
+## Measured: PDB ids and ages (2026-12-21)
+
+27 public Windows PDBs (Hyper-V components and the kernel) that another session had downloaded, read in place and
+read-only at that session's invitation; nothing was copied or changed. Each sat at `<name>/<GUID><age>/<name>`, the id
+taken from the image's debug directory by the session that downloaded it.
+
+- The folder GUID equalled the PDB information stream GUID written `u32`, `u16`, `u16` little-endian then 8 bytes: 27 of 27.
+- The folder age was 1: 27 of 27. The DBI header age was 1: 27 of 27.
+- The PDB information stream age was 3 (26 files) or 6 (`ntkrnlmp.pdb`). Keying a PDB by it found none of them.
+- After keying by the DBI age, `symkit serve` answered a `HEAD` for every PDB then in that folder: 31 of 31 (four had been added
+  since the first run, `webauthn.pdb` among them).

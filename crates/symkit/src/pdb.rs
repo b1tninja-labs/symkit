@@ -138,19 +138,24 @@ pub struct BindingKey {
     pub version: u32,
     /// The PDB information stream signature.
     pub signature: u32,
-    /// The PDB information stream age. This is the one to use when the DBI age differs.
+    /// The PDB information stream age. It can be ahead of the image's (see [`BindingKey::id`]).
     pub age: u32,
     /// The 16 GUID bytes as stored; `None` before version [`VERSION_VC70`].
     pub guid: Option<[u8; 16]>,
-    /// The DBI header age, when there is a DBI stream with the expected signature. For diagnostics only.
+    /// The DBI header age, when there is a DBI stream with the expected signature.
     pub dbi_age: Option<u32>,
 }
 
 impl BindingKey {
-    /// The id of this PDB, or `None` for a PDB with no GUID.
+    /// The id this PDB is looked up by, or `None` for a PDB with no GUID.
+    ///
+    /// The age is the DBI header's, falling back to the information stream's when there is no DBI stream. Public Windows
+    /// PDBs measured on 2026-12-21 had an information stream age of 3 or 6 while their symbol-store folder, which follows
+    /// the image's debug directory, and their DBI header both said 1 (`docs/sources.md`). This departs from
+    /// `msdocs:pdb-dbi_stream`, which tells tools reading a PDB to prefer the information stream's age.
     #[must_use]
     pub fn id(&self) -> Option<SymbolId> {
-        pdb_id(self.guid?, self.age).ok()
+        pdb_id(self.guid?, self.dbi_age.unwrap_or(self.age)).ok()
     }
 }
 
