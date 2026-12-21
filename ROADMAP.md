@@ -2,8 +2,8 @@
 
 Written 2026-12-20. `symkit` is a Rust workspace; `PLAN.md` holds the design and the ladder, `docs/sources.md` what was read
 and what was not found. Rows are `Status | Obligation | Anchor | Test`, the grammar `projecthub sync` reads for Rust
-projects. Every row is `[open]` today: the crate builds nothing beyond its scaffold, and the symbol-store protocol is in
-no collection `primarysource` serves, so rows resting on an anchor tagged `[U]` (unconfirmed, from memory; see
+projects. The offline core (PE and PDB readers, store, lookup order) is partly built; there is no server, client or MCP surface
+yet. Parts of the symbol-store protocol are in no collection `primarysource` serves, so rows resting on an anchor tagged `[U]` (unconfirmed, from memory; see
 `docs/protocol.md`) cannot be `[ok]` until M0 closes them.
 
 Status:
@@ -35,16 +35,16 @@ its GitHub issue, so do not reword the start of a row that has an issue; edit af
 | [ok] | pdb.binding-key: PDBI version, signature, age and GUID; GUID only for version 20000404 and later; PDBI age wins over DBI age (M1) | `msdocs:pdb-pdbi_stream`, `msdocs:pdb-dbi_stream` [C, non-authoritative] | `crates/symkit/tests/pdb.rs` `row_pdb_binding_key` (passed 2026-12-20) |
 | [ok] | pdb.msf-small: the small MSF variant is recognised and refused by name (M1) | `msdocs:pdb-msf` small MSF [C] | `crates/symkit/tests/pdb.rs` `row_pdb_msf_small` (passed 2026-12-20) |
 | [ok] | pdb.synthesised: every test buffer is synthesised from the documented layout; no Microsoft PDB or binary is vendored (M1) | `AGENTS.md` | `crates/symkit/tests/pdb.rs` `row_pdb_synthesised` (passed 2026-12-20) |
-| [open] | store.path-build: one function builds every path from validated parts; the result is resolved and proven inside the root; ADS, reserved names, trailing dots and reparse points are refused (M2) | `docs/architecture.md` sections 3 and 7 | `crates/symkit/tests/store.rs` stub `row_store_path_build` (`#[ignore]`) |
-| [open] | store.index: a local index of PDB directories keyed by GUID and age, symlink-safe, built by reading each file's binding key, never by file name (M2) | `docs/architecture.md` section 2; `docs/mcp.md` `local_index_add` | `crates/symkit/tests/store.rs` stub `row_store_index` (`#[ignore]`) |
-| [open] | store.atomic: temp file on the same volume, sync, rename; first writer wins; a reader never sees a partial file (M2) | `docs/architecture.md` section 4 | `crates/symkit/tests/store.rs` stub `row_store_atomic` (`#[ignore]`) |
-| [open] | store.verify: MSF magic and binding key before a file is visible; a mismatch is quarantined, never served, never cached under the key (M2) | `docs/protocol.md` section 5 | `crates/symkit/tests/store.rs` stub `row_store_verify` (`#[ignore]`) |
-| [open] | store.negative: negative entries with a TTL and a longer TTL after repeated 404s; 5xx and timeouts are not negative-cached (M2) | `docs/architecture.md` section 6; RFC 9111 section 4.2.2 [C] for the idea only; `own.neg-ttl` | `crates/symkit/tests/store.rs` stub `row_store_negative` (`#[ignore]`) |
-| [open] | store.evict: size cap by least-recently-used and age eviction on demand; never touches an index; skips files with an open reader (M2) | `docs/architecture.md` sections 5 and 6 | `crates/symkit/tests/store.rs` stub `row_store_evict` (`#[ignore]`) |
-| [open] | store.fsck: rebuild metadata from the tree (M2) | `docs/architecture.md` section 3 | `crates/symkit/tests/store.rs` stub `row_store_fsck` (`#[ignore]`) |
+| [ok] | store.path-build: one function builds every path from validated parts; the result is resolved and proven inside the root; ADS, reserved names, trailing dots and reparse points are refused (M2) | `docs/architecture.md` sections 3 and 7 | `crates/symkit/tests/store.rs` `row_store_path_build` (passed 2026-12-20) |
+| [ok] | store.index: a local index of PDB directories keyed by GUID and age, symlink-safe, built by reading each file's binding key, never by file name (M2) | `docs/architecture.md` section 2; `docs/mcp.md` `local_index_add` | `crates/symkit/tests/store.rs::row_store_index`, and with the real PDB reader `tests/pdb.rs::store_and_index_read_keys_with_the_pdb_reader` (2026-12-20) |
+| [ok] | store.atomic: temp file on the same volume, sync, rename; first writer wins; a reader never sees a partial file (M2) | `docs/architecture.md` section 4 | `crates/symkit/tests/store.rs` `row_store_atomic` (passed 2026-12-20) |
+| [ok] | store.verify: MSF magic and binding key before a file is visible; a mismatch is quarantined, never served, never cached under the key (M2) | `docs/protocol.md` section 5 | `crates/symkit/tests/store.rs::row_store_verify`, and with the real PDB reader `tests/pdb.rs::store_and_index_read_keys_with_the_pdb_reader` (2026-12-20) |
+| [ok] | store.negative: negative entries with a TTL and a longer TTL after repeated 404s; 5xx and timeouts are not negative-cached (M2) | `docs/architecture.md` section 6; RFC 9111 section 4.2.2 [C] for the idea only; `own.neg-ttl` | `crates/symkit/tests/store.rs` `row_store_negative` (passed 2026-12-20) |
+| [ok] | store.evict: size cap by least-recently-used and age eviction on demand; never touches an index; skips files with an open reader (M2) | `docs/architecture.md` sections 5 and 6 | `crates/symkit/tests/store.rs` `row_store_evict` (passed 2026-12-20) |
+| [ok] | store.fsck: rebuild metadata from the tree (M2) | `docs/architecture.md` section 3 | `crates/symkit/tests/store.rs` `row_store_fsck` (passed 2026-12-20) |
 | [open] | store.elf-macho: ELF build-id and Mach-O UUID keys (later) (M2) | `own.non-pe`; ELF and Mach-O sources are served by `primarysource` (`elf_*`) and read at that time | `crates/symkit/tests/store.rs` stub `row_store_elf_macho` (`#[ignore]`) |
-| [open] | resolve.order: negative cache, then local indexes, then cache, then upstreams, in that order, and a front end cannot reorder it (M2) | `docs/architecture.md` section 2 | `crates/symkit/tests/resolver.rs` stub `row_resolve_order` (`#[ignore]`) |
-| [open] | resolve.provenance: every answer carries its source, its checks and its times (M2) | `docs/mcp.md` section 2 rule 4 | `crates/symkit/tests/resolver.rs` stub `row_resolve_provenance` (`#[ignore]`) |
+| [ok] | resolve.order: negative cache, then local indexes, then cache, then upstreams, in that order, and a front end cannot reorder it (M2) | `docs/architecture.md` section 2 | `crates/symkit/tests/resolver.rs` `row_resolve_order` (passed 2026-12-20) |
+| [ok] | resolve.provenance: every answer carries its source, its checks and its times (M2) | `docs/mcp.md` section 2 rule 4 | `crates/symkit/tests/resolver.rs` `row_resolve_provenance` (passed 2026-12-20) |
 | [open] | resolve.compressed: the name, then the name with its last character replaced by an underscore, expanded and stored under the requested name (M2) | `docs/protocol.md` rows 11 to 13 [U]; `own.cab` | `crates/symkit/tests/resolver.rs` stub `row_resolve_compressed` (`#[ignore]`) |
 | [open] | http.get-head: GET and HEAD answer 200 with Content-Length, or 404; HEAD sends no content (M3) | RFC 9110 section 9.3.2 [C] | `crates/symkit/tests/http.rs` stub `row_http_get_head` (`#[ignore]`) |
 | [open] | http.range: a single byte range answers 206 with Content-Range; any other Range is ignored (M3) | RFC 9110 section 14.2 [C] | `crates/symkit/tests/http.rs` stub `row_http_range` (`#[ignore]`) |
@@ -77,6 +77,7 @@ its GitHub issue, so do not reword the start of a row that has an issue; edit af
 
 ## Sibling dependencies
 
+- `cryptokit`, by path (`../../../cryptokit`), for SHA-256. Its local `main` was ahead of its remote on 2026-12-20.
 - `pekit`, by path (`../../../pekit` from `crates/symkit`), for PE headers and the debug directory (`own.pe-reuse`). It needs
   `pekit` commit `d63e177`, which was not pushed on 2026-12-20, so CI, which checks out this repository alone, cannot
   build until that is settled.

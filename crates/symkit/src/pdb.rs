@@ -7,8 +7,11 @@
 //! **Unconfirmed** (`docs/protocol.md` rows 6 and 7): the id text made by [`pdb_id`], that is the Windows field order of
 //! the 16 GUID bytes, upper case, and an unpadded hex age.
 
+use crate::store::{BindingKeyReader, ReadSeek, Unreadable};
+use core::cell::RefCell;
 use core::fmt;
 use std::io;
+use std::io::SeekFrom;
 
 use crate::key::{KeyError, SymbolId};
 
@@ -365,5 +368,36 @@ impl<'a, R: ReadAt + ?Sized> Msf<'a, R> {
             .ok_or(PdbError::Malformed("page list too short"))?;
         self.fill(pages, &mut out[..len])?;
         Ok(len)
+    }
+}
+
+/// The [`BindingKeyReader`] the store uses for PDB files.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PdbKeyReader;
+
+/// Positional reads over a seekable stream.
+struct Seeking<'a, 'b>(RefCell<&'a mut (dyn ReadSeek + 'b)>);
+
+impl ReadAt for Seeking<'_, '_> {
+    fn size(&self) -> io::Result<u64> {
+        self.0
+            .try_borrow_mut()
+            .map_err(io::Error::other)?
+            .seek(SeekFrom::End(0))
+    }
+
+    fn read_exact_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
+        let mut file = self.0.try_borrow_mut().map_err(io::Error::other)?;
+        file.seek(SeekFrom::Start(offset))?;
+        file.read_exact(buf)
+    }
+}
+
+impl BindingKeyReader for PdbKeyReader {
+    fn binding_id(&self, file: &mut dyn ReadSeek) -> Result<SymbolId, Unreadable> {
+        read_binding_key(&Seeking(RefCell::new(file)))
+            .map_err(|_| Unreadable)?
+            .id()
+            .ok_or(Unreadable)
     }
 }

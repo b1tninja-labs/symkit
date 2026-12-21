@@ -4,10 +4,15 @@
 use std::cell::Cell;
 use std::io;
 use std::path::Path;
+use std::sync::Arc;
 
+use symkit::key::{FileName, SymbolId, SymbolKey};
+use symkit::pdb::PdbKeyReader;
 use symkit::pdb::{
     BIG_MAGIC, BindingKey, MAX_DIRECTORY_SIZE, PdbError, ReadAt, SMALL_MAGIC, read_binding_key,
 };
+use symkit::resolver::Index as _;
+use symkit::store::{Config, LocalIndex, Reason, Store, StoreError, SystemClock};
 
 const PAGE: usize = 512;
 const GUID: [u8; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
@@ -260,4 +265,44 @@ fn row_pdb_synthesised() {
     walk(Path::new(env!("CARGO_MANIFEST_DIR")), &mut seen);
     assert!(seen > 5);
     assert!(key(&pdb(20_000_404, 1, 1)).is_ok());
+}
+
+/// The store and the local index, reading keys with the real PDB reader.
+#[test]
+fn store_and_index_read_keys_with_the_pdb_reader() {
+    let root = std::env::temp_dir().join(format!("symkit-wiring-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (cache, private) = (root.join("cache"), root.join("private"));
+    std::fs::create_dir_all(&private).unwrap();
+    let bytes = pdb(20_000_404, 2, 2);
+    let id = read_binding_key(&bytes.as_slice()).unwrap().id().unwrap();
+    let file = FileName::new("app.pdb").unwrap();
+    let right = SymbolKey {
+        file: file.clone(),
+        id,
+    };
+    let wrong = SymbolKey {
+        file,
+        id: SymbolId::new("0123456789ABCDEF0123456789ABCDEF2").unwrap(),
+    };
+
+    let store = Store::open(
+        &cache,
+        Config::default(),
+        Box::new(SystemClock),
+        Arc::new(PdbKeyReader),
+    )
+    .unwrap();
+    assert!(matches!(
+        store.put(&wrong, &mut bytes.as_slice(), "test"),
+        Err(StoreError::Rejected(Reason::KeyMismatch))
+    ));
+    store.put(&right, &mut bytes.as_slice(), "test").unwrap();
+    assert!(store.get(&right).unwrap().is_some());
+
+    std::fs::write(private.join("other-name.bin"), &bytes).unwrap();
+    let index = LocalIndex::scan("private", &private, 1 << 20, Arc::new(PdbKeyReader)).unwrap();
+    assert!(index.find(&right).is_some());
+    assert!(index.find(&wrong).is_none());
+    std::fs::remove_dir_all(&root).unwrap();
 }

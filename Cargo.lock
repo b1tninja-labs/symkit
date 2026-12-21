@@ -3,6 +3,10 @@
 version = 4
 
 [[package]]
+name = "cryptokit"
+version = "0.1.0"
+
+[[package]]
 name = "pekit"
 version = "0.1.0"
 
@@ -10,5 +14,6 @@ version = "0.1.0"
 name = "symkit"
 version = "0.1.0"
 dependencies = [
+ "cryptokit",
  "pekit",
 ]
