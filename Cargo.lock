@@ -3,5 +3,12 @@
 version = 4
 
 [[package]]
+name = "pekit"
+version = "0.1.0"
+
+[[package]]
 name = "symkit"
 version = "0.1.0"
+dependencies = [
+ "pekit",
+]

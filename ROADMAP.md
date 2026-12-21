@@ -75,6 +75,12 @@ its GitHub issue, so do not reword the start of a row that has an issue; edit af
 | [open] | int.hvworker: resolve the PDBs of the binaries analysed for `hvworker`; record the hit rate (M6) | `hvworker` | `crates/symkit/tests/integration.rs` stub `row_int_hvworker` (`#[ignore]`) |
 | [open] | int.python: a PyO3 binding (`symkit-py`) exposing the codecs and the resolver to Python, built with maturin, abi3; decide the name and whether it publishes (M6) | `own.pybind` | `crates/symkit/tests/integration.rs` stub `row_int_python` (`#[ignore]`) |
 
+## Sibling dependencies
+
+- `pekit`, by path (`../../../pekit` from `crates/symkit`), for PE headers and the debug directory (`own.pe-reuse`). It needs
+  `pekit` commit `d63e177`, which was not pushed on 2026-12-20, so CI, which checks out this repository alone, cannot
+  build until that is settled.
+
 ## Milestones
 
 - M0 sources: the `[U]` rows closed by reading or measuring; the owner decisions below answered (no code)
