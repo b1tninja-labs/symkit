@@ -217,6 +217,28 @@ pub fn read_binding_key<R: ReadAt + ?Sized>(source: &R) -> Result<BindingKey, Pd
     })
 }
 
+/// The shape of a Big MSF container.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MsfInfo {
+    /// Bytes per page.
+    pub page_size: u32,
+    /// Streams in the directory.
+    pub num_streams: u32,
+}
+
+/// Reads the page size and stream count of a Big MSF file.
+///
+/// # Errors
+///
+/// As [`read_binding_key`].
+pub fn read_msf_info<R: ReadAt + ?Sized>(source: &R) -> Result<MsfInfo, PdbError> {
+    let msf = Msf::open(source)?;
+    Ok(MsfInfo {
+        page_size: msf.page_size,
+        num_streams: msf.streams(),
+    })
+}
+
 /// The little-endian word at `at`; zero outside `bytes`, which the callers rule out by their own length checks.
 fn word(bytes: &[u8], at: usize) -> u32 {
     bytes

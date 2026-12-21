@@ -2,8 +2,8 @@
 
 Written 2026-12-20. `symkit` is a Rust workspace; `PLAN.md` holds the design and the ladder, `docs/sources.md` what was read
 and what was not found. Rows are `Status | Obligation | Anchor | Test`, the grammar `projecthub sync` reads for Rust
-projects. The offline core (PE and PDB readers, store, lookup order) is partly built; there is no server, client or MCP surface
-yet. Parts of the symbol-store protocol are in no collection `primarysource` serves, so rows resting on an anchor tagged `[U]` (unconfirmed, from memory; see
+projects. The offline core (PE and PDB readers, store, lookup order) is partly built; there is no HTTP server or upstream client yet;
+the MCP surface over stdio is built, with its protocol layer unconfirmed (`docs/mcp.md` section 8). Parts of the symbol-store protocol are in no collection `primarysource` serves, so rows resting on an anchor tagged `[U]` (unconfirmed, from memory; see
 `docs/protocol.md`) cannot be `[ok]` until M0 closes them.
 
 Status:
@@ -52,13 +52,13 @@ its GitHub issue, so do not reword the start of a row that has an issue; edit af
 | [open] | http.redirect-mode: a 302 to an owner-configured base for a local-index hit, never to a path or an upstream; off by default (M3) | RFC 9110 section 15.4 [C]; `own.redirect-base` | `crates/symkit-net/tests/http.rs` stub `row_http_redirect_mode` (`#[ignore]`) |
 | [open] | http.admin-files: pingme.txt and the 000Admin marker answers (M3) | `docs/protocol.md` row 15 [U] | `crates/symkit-net/tests/http.rs` stub `row_http_admin_files` (`#[ignore]`) |
 | [open] | http.no-ptr: a `.ptr` file is read and validated and never followed (M3) | `docs/protocol.md` row 14 [U] | `crates/symkit-net/tests/http.rs` stub `row_http_no_ptr` (`#[ignore]`) |
-| [open] | mcp.framing: JSON-RPC over stdio with stdout reserved for protocol messages and a first-party JSON codec (M4) | `docs/mcp.md` section 1; `own.mcp-rev`, `own.json` | `crates/symkit-mcp/tests/mcp.rs` stub `row_mcp_framing` (`#[ignore]`) |
-| [open] | mcp.tools-offline: `symbol_lookup`, `pe_debug_info`, `pdb_info`, `cache_stats`, `local_index_list`, `upstream_status` and `client_config`, with the schemas of `docs/mcp.md` (M4) | `docs/mcp.md` section 4 | `crates/symkit-mcp/tests/mcp.rs` stub `row_mcp_tools_offline` (`#[ignore]`) |
-| [open] | mcp.tools-mutating: `cache_evict`, `local_index_add` and `local_index_remove`, dry run by default, disabled by `--read-only-mcp` (M4) | `docs/mcp.md` section 4 | `crates/symkit-mcp/tests/mcp.rs` stub `row_mcp_tools_mutating` (`#[ignore]`) |
-| [open] | mcp.tools-fetch: `find_pdb_for_binary` and `fetch_symbols` with one deadline and one byte budget (M4) | `docs/mcp.md` section 4; blocked by `own.terms` | `crates/symkit-mcp/tests/mcp.rs` stub `row_mcp_tools_fetch` (`#[ignore]`) |
-| [open] | mcp.no-url: no tool input can name a host or a URL; a property test walks every input schema (M4) | `docs/mcp.md` section 2 rule 1 | `crates/symkit-mcp/tests/mcp.rs` stub `row_mcp_no_url` (`#[ignore]`) |
-| [open] | mcp.paths: allow-read roots, symlink resolution and `E_PATH_DENIED`; `data_base64` capped at 8 MiB (M4) | `docs/mcp.md` section 2 rule 2 | `crates/symkit-mcp/tests/mcp.rs` stub `row_mcp_paths` (`#[ignore]`) |
-| [open] | mcp.resources-prompts: the five resources and three prompts (M4) | `docs/mcp.md` sections 5 and 6 | `crates/symkit-mcp/tests/mcp.rs` stub `row_mcp_resources_prompts` (`#[ignore]`) |
+| [open] | mcp.framing: JSON-RPC over stdio with stdout reserved for protocol messages and a first-party JSON codec (M4) | `docs/mcp.md` section 1; `own.mcp-rev`, `own.json` | `crates/symkit-mcp/tests/mcp.rs` `row_mcp_framing` passes (2026-12-20); open until a specification is read (`docs/mcp.md` section 8) |
+| [ok] | mcp.tools-offline: `symbol_lookup`, `pe_debug_info`, `pdb_info`, `cache_stats`, `local_index_list`, `upstream_status` and `client_config`, with the schemas of `docs/mcp.md` (M4) | `docs/mcp.md` section 4 | `crates/symkit-mcp/tests/mcp.rs` `row_mcp_tools_offline` (passed 2026-12-20) |
+| [ok] | mcp.tools-mutating: `cache_evict`, `local_index_add` and `local_index_remove`, dry run by default, disabled by `--read-only-mcp` (M4) | `docs/mcp.md` section 4 | `crates/symkit-mcp/tests/mcp.rs` `row_mcp_tools_mutating` (passed 2026-12-20) |
+| [open] | mcp.tools-fetch: `find_pdb_for_binary` and `fetch_symbols` with one deadline and one byte budget (M4) | `docs/mcp.md` section 4; blocked by `own.terms` | `crates/symkit-mcp/tests/mcp.rs` stub `row_mcp_tools_fetch` (`#[ignore]`); the local and cache answers are tested by `fetch_tools_answer_from_local_and_cache_only`, no upstream, deadline or byte budget exists |
+| [ok] | mcp.no-url: no tool input can name a host or a URL; a property test walks every input schema (M4) | `docs/mcp.md` section 2 rule 1 | `crates/symkit-mcp/tests/mcp.rs` `row_mcp_no_url` (passed 2026-12-20) |
+| [open] | mcp.paths: allow-read roots, symlink resolution and `E_PATH_DENIED`; `data_base64` capped at 8 MiB (M4) | `docs/mcp.md` section 2 rule 2 | `crates/symkit-mcp/tests/mcp.rs` `row_mcp_paths` passes (2026-12-20); open: hard links on Windows and the final path from the handle (`docs/mcp.md` section 8) |
+| [open] | mcp.resources-prompts: the five resources and three prompts (M4) | `docs/mcp.md` sections 5 and 6 | `crates/symkit-mcp/tests/mcp.rs` `row_mcp_resources_prompts` passes (2026-12-20); open until the method names are checked against a specification |
 | [open] | mcp.http: streamable HTTP transport on loopback with Origin and Host checks and a bearer token off loopback (M4) | `docs/mcp.md` section 1; `own.mcp-rev` | `crates/symkit-mcp/tests/mcp.rs` stub `row_mcp_http` (`#[ignore]`) |
 | [open] | up.client: an allow-listed https upstream with the symbol-client user agent and no browser string; needs a TLS client (`own.tls`) (M5) | `docs/protocol.md` row 21 [U]; `tlskit` and `certpath` are the sibling candidates | `crates/symkit/tests/upstream.rs` stub `row_up_client` (`#[ignore]`) |
 | [open] | up.redirect: follow a redirect only to an allow-listed host, over https, at most 3 hops, with no credentials (M5) | `docs/architecture.md` section 7 | `crates/symkit/tests/upstream.rs` stub `row_up_redirect` (`#[ignore]`) |
