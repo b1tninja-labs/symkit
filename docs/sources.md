@@ -62,3 +62,10 @@ The four `Location` hosts were `vsblobprodscussu5shard85`, `shard21`, `shard61` 
 refused and the refused host named on standard error. symkit sends only `GET`.
 
 `msdocs_search` found no statement of a required `User-Agent` or of the redirect behaviour.
+
+## Measured: first download through the upstream (2026-12-21)
+
+The owner asked for `vmwp.pdb/85752295EA92963A5E5CF350E52748AD1` (the id read from their own `vmwp.exe`) to be fetched
+through `serve --upstream msdl`. The redirect was followed, TLS to the blob host validated, the store accepted the file's
+GUID and age, and the server returned 200 with 8712192 bytes; a second request was answered from the cache.
+
