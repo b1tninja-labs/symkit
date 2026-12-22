@@ -1,4 +1,4 @@
-# symkit
+# symsrvkit
 
 Caching symbol-server proxy with an MCP interface: resolves PDBs by GUID and age from local stores, a cache or an allow-listed upstream
 
@@ -17,15 +17,16 @@ supplying a URL. The Microsoft upstream is off unless
 | [docs/protocol.md](docs/protocol.md) | the symbol-store protocol, every statement tagged confirmed or unconfirmed |
 | [docs/mcp.md](docs/mcp.md) | the MCP tools, resources, prompts and JSON schemas |
 | [docs/architecture.md](docs/architecture.md) | layers, lookup order, cache, concurrency, threat model |
+| [pdbkit](../pdbkit) | the key, PE and PDB code this server depends on (separate repository, `b1tninja-labs/pdbkit`) |
 | [docs/sources.md](docs/sources.md) | what was read, and what `primarysource` does not hold |
 
 ## Use
 
-    # not published: `symkit` is taken on crates.io (own.name in ROADMAP.md)
-    cargo run -p symkit-cli -- serve --cache <dir> --index private=<dir>
-    cargo run -p symkit-cli -- mcp --cache <dir> --allow-read <dir>
+    # not published (own.publish in ROADMAP.md); the name `symkit` was taken on crates.io, hence `symsrvkit`
+    cargo run -p symsrvkit-cli -- serve --cache <dir> --index private=<dir>
+    cargo run -p symsrvkit-cli -- mcp --cache <dir> --allow-read <dir>
     # fetch missing PDBs from Microsoft; accepts its symbol server license terms (docs/protocol.md section 7)
-    cargo run -p symkit-cli -- serve --cache <dir> --upstream msdl [--ca-bundle <pem file>]
+    cargo run -p symsrvkit-cli -- serve --cache <dir> --upstream msdl [--ca-bundle <pem file>]
 
 ## Develop
 

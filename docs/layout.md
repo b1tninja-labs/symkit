@@ -6,15 +6,15 @@ directory under `crates/`.
 
 ## Planned crates
 
-Only `crates/symkit` exists. The others are created when their first row lands, not before (`PLAN.md`):
+The sans-I/O key, PE and PDB code is not here: it is the sibling `pdbkit` repository, which `crates/symsrvkit` depends on by path (`own.pdbkit`). The crates (`symsrvkit-py` is not created yet):
 
 | Crate | Holds | Opens sockets |
 |---|---|---|
-| `symkit` | keys, PE CodeView reader, PDB binding-key reader, store, cache, resolver | no |
-| `symkit-net` | the HTTP symbol-store server and the allow-listed upstream client | yes |
-| `symkit-mcp` | the MCP server over a byte-stream abstraction | no (the transport is injected) |
-| `symkit-cli` | the `symkit` binary | via the crates above |
-| `symkit-py` | a PyO3 binding (`own.pybind`) | no |
+| `symsrvkit` | store, cache, resolver, `binding::PdbKeyReader` (the store's adapter over `pdbkit`), net address checks | no |
+| `symsrvkit-net` | the HTTP symbol-store server and the allow-listed upstream client | yes |
+| `symsrvkit-mcp` | the MCP server over a byte-stream abstraction | no (the transport is injected) |
+| `symsrvkit-cli` | the `symsrvkit` binary | via the crates above |
+| `symsrvkit-py` | a PyO3 binding (`own.pybind`) | no |
 
 - Library code lives under `src/`; keep `lib.rs` to module declarations and re-exports.
 - Integration tests live in `tests/` and use only the public API. Unit tests sit beside the code in

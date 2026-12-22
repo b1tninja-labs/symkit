@@ -1,6 +1,6 @@
 # The MCP interface
 
-symkit speaks the Model Context Protocol so that a model or a reverse-engineering tool can ask "which PDB belongs to this
+symsrvkit speaks the Model Context Protocol so that a model or a reverse-engineering tool can ask "which PDB belongs to this
 binary, and do we have it" without being given a URL to fetch. This is the part of the project the owner asked to be
 designed first; the HTTP symbol server is the other front end over the same core.
 
@@ -8,15 +8,15 @@ designed first; the HTTP symbol server is the other front end over the same core
 protocol itself (JSON-RPC 2.0, the method names, newline-delimited stdio framing, tool annotations, `structuredContent`)
 is `unconfirmed (from memory)`; the revision of the specification to target is owner question `own.mcp-rev`; the JSON codec is first-party (`own.json`), since the Rust crates take no third-party
 dependency. The tool
-design is symkit's own and does not depend on those details beyond: a tool has a name, a description, an input JSON
+design is symsrvkit's own and does not depend on those details beyond: a tool has a name, a description, an input JSON
 Schema and an optional output schema; a tool failure is a successful JSON-RPC response whose result has `isError: true`.
 
 ## 1. Transports
 
 | Transport | Default | Notes |
 |---|---|---|
-| stdio | yes | `symkit mcp` reads JSON-RPC messages on stdin and writes only protocol messages on stdout; logs go to stderr. A stray `println!` corrupts the session, so the MCP crate never uses the print macros and a lint (`clippy::print_stdout`) denies them there. |
-| streamable HTTP | no | `symkit mcp --http 127.0.0.1:PORT`. A bearer token is **always** required (other local users and non-browser clients can reach a loopback port); loopback only unless `--bind-nonloopback` is also given. Validates the `Origin` header against an allow-list, rejects a request with a mismatched `Host` (DNS-rebinding defence), and rejects a browser-style request with no `Origin`. The same listener never also serves the symbol store: the store is a different port. |
+| stdio | yes | `symsrvkit mcp` reads JSON-RPC messages on stdin and writes only protocol messages on stdout; logs go to stderr. A stray `println!` corrupts the session, so the MCP crate never uses the print macros and a lint (`clippy::print_stdout`) denies them there. |
+| streamable HTTP | no | `symsrvkit mcp --http 127.0.0.1:PORT`. A bearer token is **always** required (other local users and non-browser clients can reach a loopback port); loopback only unless `--bind-nonloopback` is also given. Validates the `Origin` header against an allow-list, rejects a request with a mismatched `Host` (DNS-rebinding defence), and rejects a browser-style request with no `Origin`. The same listener never also serves the symbol store: the store is a different port. |
 
 The server holds no per-session state that matters (the cache is the state), so stdio and HTTP share one dispatcher.
 
@@ -286,11 +286,11 @@ an agent relaying the instructions can relay the doubt with them.
 
 | URI | MIME | Content |
 |---|---|---|
-| `symkit://cache/stats` | `application/json` | the `cache_stats` result |
-| `symkit://indexes` | `application/json` | the `local_index_list` result |
-| `symkit://upstreams` | `application/json` | the `upstream_status` result without a probe |
-| `symkit://symbol/{file}/{id}` | `application/json` | a `symbolRecord` for one key (template), offline; never the file bytes. `{file}` and `{id}` are URI-decoded once, then validated against `fileName` and `symbolId`; a decoded slash, backslash or NUL is `E_BAD_ARGUMENT` |
-| `symkit://docs/protocol` | `text/markdown` | this project's `docs/protocol.md` |
+| `symsrvkit://cache/stats` | `application/json` | the `cache_stats` result |
+| `symsrvkit://indexes` | `application/json` | the `local_index_list` result |
+| `symsrvkit://upstreams` | `application/json` | the `upstream_status` result without a probe |
+| `symsrvkit://symbol/{file}/{id}` | `application/json` | a `symbolRecord` for one key (template), offline; never the file bytes. `{file}` and `{id}` are URI-decoded once, then validated against `fileName` and `symbolId`; a decoded slash, backslash or NUL is `E_BAD_ARGUMENT` |
+| `symsrvkit://docs/protocol` | `text/markdown` | this project's `docs/protocol.md` |
 
 No resource returns a symbol file. A PDB is tens to hundreds of MiB, and an agent that needs a symbol *value* should be
 given a tool that reads PDB streams, which is out of scope here (`Non-goals`).
@@ -317,8 +317,8 @@ given a tool that reads PDB streams, which is out of scope here (`Non-goals`).
 
 ## 8. Implementation state (2026-12-20)
 
-`crates/symkit-mcp` implements sections 2 to 6 over stdio. Its entry point is `symkit_mcp::serve(config, input, output)`;
-`symkit mcp` calls it.
+`crates/symsrvkit-mcp` implements sections 2 to 6 over stdio. Its entry point is `symsrvkit_mcp::serve(config, input, output)`;
+`symsrvkit mcp` calls it.
 
 **Unconfirmed.** `primarysource` serves no MCP specification and no JSON-RPC specification (no `mcpspec` tools, and
 `primarysource collections` lists neither). All of the following is from memory, targeting revision 2025-06-18 as a
@@ -331,7 +331,7 @@ before `initialize`.
 
 **Where the build differs from the text above.**
 
-- `find_pdb_for_binary` (with `fetch`) and `fetch_symbols` ask an upstream only when `symkit mcp --upstream msdl`
+- `find_pdb_for_binary` (with `fetch`) and `fetch_symbols` ask an upstream only when `symsrvkit mcp --upstream msdl`
   enabled one and the server is not read-only; otherwise they say `upstream_disabled`. A call has 120 s and 512 MiB; a
   record the upstream did not deliver carries `error` (`E_UPSTREAM_FAILED`, `E_RATE_LIMITED` with `retry_after_s`,
   `E_TOO_LARGE`, `E_INTEGRITY`). There is no daily request budget. `upstream_status` with `probe` sends nothing.

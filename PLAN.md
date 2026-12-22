@@ -1,4 +1,4 @@
-# symkit plan
+# symsrvkit plan
 
 Created 2026-12-20 at the owner's instruction: "a caching symbol server / proxy that looks up known symbols and redirects
 to the correct symbol file, or passes through to the symsrv; the important part is that it will also have an MCP
@@ -20,10 +20,10 @@ non-goals table in [ROADMAP.md](ROADMAP.md).
 ## Decisions taken in this plan (the owner may overrule any)
 
 1. **Rust, no third-party dependency**, a Cargo workspace scaffolded with `projecthub shells rust new` (edition 2024, MSRV
-   1.85, `publish = false`), at the owner's word on 2026-12-20: the name `symkit` is for the Rust libraries, with a Python
+   1.85, `publish = false`), at the owner's word on 2026-12-20: the name `symsrvkit` is for the Rust libraries, with a Python
    binding (PyO3) possible later (`own.pybind`). A first Python shell was generated and discarded the same day.
-   Planned crates, each created when its first row lands: `symkit` (sans-I/O core), `symkit-net` (sockets), `symkit-mcp`,
-   `symkit-cli`, `symkit-py`. Sibling candidates, none decided: `pekit` (PE), `tlskit` and `certpath` (upstream https),
+   Planned crates, each created when its first row lands: `symsrvkit` (sans-I/O core; its key, PE and PDB parts moved to the sibling `pdbkit` on 2026-12-22, `own.pdbkit`), `symsrvkit-net` (sockets), `symsrvkit-mcp`,
+   `symsrvkit-cli`, `symsrvkit-py`. Sibling candidates, none decided: `pekit` (PE), `tlskit` and `certpath` (upstream https),
    `httpkit`, `cryptokit` (SHA-256), and a Rust port of `cabread`.
    The owner's direction (2026-12-20) is to reuse these where they fit, and to generate a new projecthub shell in its own
    session when none does (a cabinet reader; a `pdbkit` once a real PDB has been examined).

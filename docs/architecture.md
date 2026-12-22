@@ -27,8 +27,8 @@ Two front ends (the HTTP symbol store and MCP) over one sans-I/O-leaning core. W
                +-----------+
 ```
 
-- `keys`, `pe`, `pdb` are pure: bytes in, typed values out, every count bounds-checked against the buffer and a limit
-  before it sizes a loop (the discipline of the workspace's `pekit`, which already reads PE headers in Rust and is the first thing to check before `symkit` writes a second PE reader: `own.pe-reuse`). They can be fuzzed without a socket.
+- `keys`, `pe`, `pdb` (the sibling crate `pdbkit`, split out 2026-12-22, `own.pdbkit`; `symsrvkit` depends on it and never the reverse) are pure: bytes in, typed values out, every count bounds-checked against the buffer and a limit
+  before it sizes a loop (the discipline of the workspace's `pekit`, which already reads PE headers in Rust and is the first thing to check before `symsrvkit` writes a second PE reader: `own.pe-reuse`). They can be fuzzed without a socket.
 - `resolver` is the only place that knows the lookup order. Front ends call it and cannot reorder it.
 - `store`, `cache`, `upstream` sit behind small protocols so that the resolver is tested with fakes and a fake clock
   (no sleeping, no network), as `docs/strategy.md` rule 2 requires.
@@ -36,9 +36,9 @@ Two front ends (the HTTP symbol store and MCP) over one sans-I/O-leaning core. W
   Rust on 2026-12-20). The sockets live in one crate only. The server is blocking `std::net` with a bounded worker pool:
   a loopback symbol server has a handful of clients, and a hand-written HTTP/1.1 reader to RFC 9112's framing rules with a
   hard cap on header size is smaller than an async runtime. Whether to build on the sibling `httpkit` instead is
-  `own.http-base`. Planned crates (each created when its first row lands, not before): `symkit` (the sans-I/O core: keys,
-  PE and PDB readers, store, resolver), `symkit-net` (HTTP server and upstream client, the only crate that opens
-  sockets), `symkit-mcp` (the MCP server over a byte-stream abstraction), `symkit-cli` (the binary), and later `symkit-py`
+  `own.http-base`. Planned crates (each created when its first row lands, not before): `symsrvkit` (the sans-I/O core: keys,
+  PE and PDB readers, store, resolver), `symsrvkit-net` (HTTP server and upstream client, the only crate that opens
+  sockets), `symsrvkit-mcp` (the MCP server over a byte-stream abstraction), `symsrvkit-cli` (the binary), and later `symsrvkit-py`
   (a PyO3 binding for Python callers; `own.pybind`).
 
 ## 2. Lookup order
@@ -59,7 +59,7 @@ A **compressed** variant is attempted per upstream as `name`, then `name` with t
 (`protocol.md` row 11). A `_` payload is expanded by a Rust cabinet reader (`own.cab`: the existing reader is the Python `cabread`, which has MSZIP and LZX;
 it is a port or a binding, not a dependency) with the member size cap lowered to the configured size cap, and the member name is not trusted: the expanded bytes are stored under the *requested* name.
 
-**Redirect mode versus proxy mode** (`server.mode`): in *proxy* mode symkit returns the bytes with 200. In *redirect*
+**Redirect mode versus proxy mode** (`server.mode`): in *proxy* mode symsrvkit returns the bytes with 200. In *redirect*
 mode, for a hit in a local index it answers `302` with `Location` set to the configured public base URL of that index
 (`own.redirect-base`), and never redirects to a file system path or to an upstream (a redirect to the upstream would
 make the client contact a host the operator did not allow-list from the client's network). Redirect mode needs an
@@ -87,7 +87,7 @@ There is no database. Negative entries are one small file each under `.negative/
 mtime as the sweep hint), and access times are the files' own atime-or-touched mtime recorded in `.meta/`. Eviction by
 least-recently-used walks `.meta/` once per sweep, which is acceptable at the sizes in question (hundreds of thousands
 of files) and avoids a SQLite dependency (`own.index-store` records the alternative). `.meta/*.json` is the recoverable
-truth, and `symkit cache fsck` rebuilds the rest from the tree.
+truth, and `symsrvkit cache fsck` rebuilds the rest from the tree.
 
 ## 4. Atomicity, integrity, quarantine
 
@@ -127,7 +127,7 @@ truth, and `symkit cache fsck` rebuilds the rest from the tree.
 | Item | Default | Notes |
 |---|---|---|
 | Positive TTL | none | A key names immutable content (GUID plus age); it does not expire, only evicts. |
-| Negative TTL | 1 hour, with 24 hours after three consecutive 404s from every upstream | A symbol may be published later (a build's symbols can lag its binaries), so a negative answer is a cache of "not yet", not "never". RFC 9111 §4.2.2 allows a cache its own heuristic; this is symkit's. The values are `own.neg-ttl`. |
+| Negative TTL | 1 hour, with 24 hours after three consecutive 404s from every upstream | A symbol may be published later (a build's symbols can lag its binaries), so a negative answer is a cache of "not yet", not "never". RFC 9111 §4.2.2 allows a cache its own heuristic; this is symsrvkit's. The values are `own.neg-ttl`. |
 | Size cap | 20 GiB | Evict least-recently-accessed first when above the cap, down to 90 percent. |
 | Age cap | none | `cache_evict older_than_days` on demand; a scheduled age cap is a row, not a default. |
 | Upstream 5xx/timeouts | not negative-cached | Counted; three in a row trip a 60-second circuit breaker per upstream. |
@@ -152,7 +152,7 @@ standing with the upstream; the model's context (prompt-injection surface).
 | Terms-of-service breach | Bulk mirroring of the public server | Per-upstream rate limit, a request budget per day, no enumeration endpoint, `own.terms` gate | `own.terms` |
 
 Out of scope: a malicious local user (the cache directory is as trustworthy as its permissions), TLS interception on
-the operator's network, and the contents of a PDB being safe to parse in a debugger (symkit reads only the binding key).
+the operator's network, and the contents of a PDB being safe to parse in a debugger (symsrvkit reads only the binding key).
 
 ## 8. Configuration
 
@@ -164,7 +164,7 @@ first-party subset reader or replaced by flags only (`own.config`). Sketch:
 [store]        cache = "D:/symcache"   cache_max_bytes = 21474836480
 [[index]]      name = "private"        root = "D:/build/symbols"
 [[upstream]]   name = "msdl"           base = "https://msdl.microsoft.com/download/symbols"
-               hosts = ["msdl.microsoft.com"]   user_agent = "symkit/0.1.0"   enabled = false
+               hosts = ["msdl.microsoft.com"]   user_agent = "symsrvkit/0.1.0"   enabled = false
 [mcp]          allow_read = ["D:/build", "D:/targets"]   read_only = false
 ```
 
@@ -177,8 +177,8 @@ written to; pointing a local index at it is a read-only operation.
 
 ## 9. First run against Ghidra (owner steps, from `docs/sources.md`, Ghidra 12.0.4)
 
-1. Start `symkit serve` on loopback; it must answer `HEAD` as well as `GET`, and return 200 for `/pingme.txt`.
+1. Start `symsrvkit serve` on loopback; it must answer `HEAD` as well as `GET`, and return 200 for `/pingme.txt`.
 2. In Ghidra open a program, File, Load PDB File..., Config. Set the Symbol Storage Directory to an empty local folder.
 3. Add the server `!http://127.0.0.1:<port>` (the `!` marks it trusted; otherwise it is skipped), then Load.
-4. Read symkit's request log: expect `HEAD /pingme.txt`, `HEAD /index2.txt` (404 is right), then `HEAD` and `GET` of
+4. Read symsrvkit's request log: expect `HEAD /pingme.txt`, `HEAD /index2.txt` (404 is right), then `HEAD` and `GET` of
    `/<name>.pdb/<GUID><age>/<name>.pdb`, with user agent `Ghidra_HttpSymbolServer_client`.

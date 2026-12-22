@@ -46,6 +46,13 @@ name = "jsoncore"
 version = "0.1.0"
 
 [[package]]
+name = "pdbkit"
+version = "0.1.0"
+dependencies = [
+ "pekit",
+]
+
+[[package]]
 name = "pekit"
 version = "0.2.0"
 
@@ -57,40 +64,42 @@ dependencies = [
 ]
 
 [[package]]
-name = "symkit"
+name = "symsrvkit"
 version = "0.1.0"
 dependencies = [
  "cabkit",
  "cryptokit 0.2.0",
- "pekit",
+ "pdbkit",
 ]
 
 [[package]]
-name = "symkit-cli"
+name = "symsrvkit-cli"
 version = "0.1.0"
 dependencies = [
- "symkit",
- "symkit-mcp",
- "symkit-net",
+ "symsrvkit",
+ "symsrvkit-mcp",
+ "symsrvkit-net",
 ]
 
 [[package]]
-name = "symkit-mcp"
+name = "symsrvkit-mcp"
 version = "0.1.0"
 dependencies = [
  "jsoncore",
- "symkit",
+ "pdbkit",
+ "symsrvkit",
 ]
 
 [[package]]
-name = "symkit-net"
+name = "symsrvkit-net"
 version = "0.1.0"
 dependencies = [
  "certpath",
  "certpath-tlskit",
  "httpkit",
+ "pdbkit",
  "pemkit",
- "symkit",
+ "symsrvkit",
  "tlskit",
  "tlskit-io",
  "x509kit",

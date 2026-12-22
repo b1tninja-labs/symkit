@@ -1,6 +1,8 @@
 # Instructions for coding agents
 
-`symkit` is a Rust workspace (edition 2024, MSRV 1.85). Read `docs/layout.md` before adding modules.
+`symsrvkit` (renamed from `symkit` on 2026-12-22) is a Rust workspace (edition 2024, MSRV 1.85). Read `docs/layout.md` before adding modules.
+Its sans-I/O key, PE and PDB code is the sibling crate `pdbkit` (`D:\code\pdbkit`, `b1tninja-labs/pdbkit`): the dependency
+direction is `symsrvkit` -> `pdbkit`, never the reverse, and a change to keys, PE or PDB reading is made there.
 
 ## Commands
 
@@ -19,7 +21,7 @@ server's redirect and user-agent behaviour are not: a statement tagged `[U]` in 
 `unconfirmed (from memory)`, and a row anchored on one is not `[ok]` until the tag is promoted or a measurement is
 recorded in `docs/sources.md`. Do not fill the gap from memory.
 
-## symkit specifics
+## symsrvkit specifics
 
 - No MCP tool input may name a host or a URL, and no tool returns file bytes (`docs/mcp.md` section 2). Do not add one.
 - Never write to, or read the contents of, the cache another agent is filling at
@@ -28,9 +30,9 @@ recorded in `docs/sources.md`. Do not fill the gap from memory.
   with the upstream off unless a flag is passed. Tests use loopback fakes; do not contact the public server from a test,
   and do not download a symbol file from it unless the owner asks.
 - Test buffers are synthesised. Do not vendor a Microsoft PDB or binary.
-- Changes asked of a sibling library must be reusable features for its other users, never symkit-only ones (owner,
+- Changes asked of a sibling library must be reusable features for its other users, never symsrvkit-only ones (owner,
   2026-12-20). If a need is only ours, it is written here.
-- No third-party dependency; a sibling crate by path needs a line in `ROADMAP.md` first.
+- No third-party dependency; a sibling crate by path needs a line in `ROADMAP.md` first (`pdbkit` has one).
 
 ## Invariants
 

@@ -2,7 +2,7 @@
 
 What was read, through what, and when. "Held" means `primarysource` serves it. Today's date for every row is 2026-12-20.
 
-| Document | What symkit takes from it | Held where |
+| Document | What symsrvkit takes from it | Held where |
 |---|---|---|
 | RFC 9110 HTTP Semantics (STD 97) | HEAD §9.3.2, Range §14.2, redirection §15.4, 404 §15.5.5 | `primarysource` `rfc_*`; `rfc_info` read; sections 9.3.2, 15.4, 15.5.5 located by search, 14.2 by search |
 | RFC 9111 HTTP Caching (STD 98) | freshness §4.2.1, heuristic freshness §4.2.2 | `primarysource` `rfc_*`; 0 verified errata, 4 on file |
@@ -41,13 +41,13 @@ taken from the image's debug directory by the session that downloaded it.
 - The folder GUID equalled the PDB information stream GUID written `u32`, `u16`, `u16` little-endian then 8 bytes: 27 of 27.
 - The folder age was 1: 27 of 27. The DBI header age was 1: 27 of 27.
 - The PDB information stream age was 3 (26 files) or 6 (`ntkrnlmp.pdb`). Keying a PDB by it found none of them.
-- After keying by the DBI age, `symkit serve` answered a `HEAD` for every PDB then in that folder: 31 of 31 (four had been added
+- After keying by the DBI age, `symsrvkit serve` answered a `HEAD` for every PDB then in that folder: 31 of 31 (four had been added
   since the first run, `webauthn.pdb` among them).
 
 ## Measured: the public symbol server (2026-12-21)
 
-Ten requests to `https://msdl.microsoft.com/download/symbols`, from symkit's own client (TLS by `tlskit`, the chain
-verified by `certpath` against the 150 anchors of Git for Windows' `ca-bundle.crt`), `User-Agent: symkit/0.1.0`. No
+Ten requests to `https://msdl.microsoft.com/download/symbols`, from symsrvkit's own client (TLS by `tlskit`, the chain
+verified by `certpath` against the 150 anchors of Git for Windows' `ca-bundle.crt`), `User-Agent: symsrvkit/0.1.0`. No
 redirect was followed and no file was downloaded; the storage hosts were never contacted.
 
 | Request | Answer |
@@ -59,7 +59,7 @@ redirect was followed and no file was downloaded; the storage hosts were never c
 
 The four `Location` hosts were `vsblobprodscussu5shard85`, `shard21`, `shard61` and `shard66` (same prefix), under
 `.blob.core.windows.net`. The default redirect allow-list is that pattern with two digits and nothing else; another region would be
-refused and the refused host named on standard error. symkit sends only `GET`.
+refused and the refused host named on standard error. symsrvkit sends only `GET`.
 
 `msdocs_search` found no statement of a required `User-Agent` or of the redirect behaviour.
 
@@ -107,7 +107,7 @@ confirmed.
 
 ## Measured: Microsoft's own clients (2026-12-22)
 
-`symkit serve` (build `e92fe82`) on `127.0.0.1:8057`, an empty cache, the read-only `hv` index, no upstream. The clients were
+`symsrvkit serve` (build `e92fe82`) on `127.0.0.1:8057`, an empty cache, the read-only `hv` index, no upstream. The clients were
 pointed at a recording TCP relay on 8058 (the server keeps no request log; the relay rewrote `Host` to the bind address,
 because `Host: 127.0.0.1:8058` is answered 400 by the rebind check, which is correct). Symbol path
 `SRV*<empty dir>*http://127.0.0.1:8058`. Client build 10.0.28000.2270 (Windows Kits 10 Debuggers x64).
@@ -120,10 +120,10 @@ because `Host: 127.0.0.1:8058` is answered 400 by the rebind check, which is cor
 Every request was `GET`; no client sent `HEAD`, a `Range`, or a request for `pingme.txt`. Headers on each:
 `Accept-Encoding: gzip`, `X-TFS-FedAuthRedirect: Suppress`, `Accept: application/msfz0, */*;q=0.9`,
 `User-Agent: Microsoft-Symbol-Server/10.0.28000.2270`, `Connection: Keep-Alive`, `Cache-Control: no-cache`. Case was kept
-as in the image's debug directory (upper-case id, lower-case `vmwp.pdb`). symkit ignored `Accept` and `Accept-Encoding`
+as in the image's debug directory (upper-case id, lower-case `vmwp.pdb`). symsrvkit ignored `Accept` and `Accept-Encoding`
 and served the plain PDB, which both clients accepted. A loopback `http` URL needed no TLS (promotes the `[U]` in
 `docs/protocol.md` section 6, which this pass did not edit). The probe order for a missing PDB is `.pdb`, `.pd_`, `file.ptr`.
 
 Not done: step 3 (no downloads from the public server). `vmms.pdb` and `vmcompute.pdb` are already in the index, so no
 file was missing. Mismatches: the server has no request log (ROADMAP `cli.request-log`). `!lmi` printed "Cannot read Image
-header" only because the module was a synthetic reload on a stand-in process, not a symkit fault.
+header" only because the module was a synthetic reload on a stand-in process, not a symsrvkit fault.
