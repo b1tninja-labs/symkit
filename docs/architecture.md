@@ -174,3 +174,11 @@ free-space check, eviction sweeper or worker pool (a thread per connection, up t
 `_` variant is expanded, and certificate revocation is not checked. The owner's existing cache
 (`D:\temp\claude\s\783438191693\scratchpad\symcache`, filled by another agent) is not configured by default and is never
 written to; pointing a local index at it is a read-only operation.
+
+## 9. First run against Ghidra (owner steps, from `docs/sources.md`, Ghidra 12.0.4)
+
+1. Start `symkit serve` on loopback; it must answer `HEAD` as well as `GET`, and return 200 for `/pingme.txt`.
+2. In Ghidra open a program, File, Load PDB File..., Config. Set the Symbol Storage Directory to an empty local folder.
+3. Add the server `!http://127.0.0.1:<port>` (the `!` marks it trusted; otherwise it is skipped), then Load.
+4. Read symkit's request log: expect `HEAD /pingme.txt`, `HEAD /index2.txt` (404 is right), then `HEAD` and `GET` of
+   `/<name>.pdb/<GUID><age>/<name>.pdb`, with user agent `Ghidra_HttpSymbolServer_client`.

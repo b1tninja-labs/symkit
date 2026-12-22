@@ -14,7 +14,7 @@ What was read, through what, and when. "Held" means `primarysource` serves it. T
 | `msdocs:symbol-storage-format`, `symbol-store-folder-tree` (updated_at 2025-07-18), `symbol-path`, `microsoft-public-symbols` (2025-11-07), `http-symbol-stores` (2025-07-18), `microsoft-symbol-server-license-terms` (2024-03-18) | store layout, `file.ptr`, `refs.ptr`, two-tier `index2.txt`, `000Admin`, srv syntax, the msdl URL, TLS 1.2+, the license terms | `primarysource` `msdocs`, imported by the `ps-symbols` session; read 2026-12-20 (the first four and the terms page in full) |
 | `symstore-transactions`, `symstore-command-line-options` (`/compress`), `other-symbol-stores`, `using-a-symbol-server`, `advanced-symsrv-use`, `configuring-the-registry` (SymProxy) | `000admin` files, compression switch, SymProxy | in `msdocs` per a review; **not re-read** here |
 | Model Context Protocol specification | JSON-RPC methods, stdio framing, tool annotations, structured output | **Not held, not read.** `docs/mcp.md` rests on memory for these. |
-| Ghidra documentation (symbol server directory, PDB loader) | the layout Ghidra expects | **Not held, not read.** |
+| Ghidra documentation (symbol server directory, PDB loader) | the layout Ghidra expects | **Read 2026-12-21 from the installed Ghidra 12.0.4 source** (section below). |
 | ECMA-335 portable PDB | managed PDBs | not read; out of the first release |
 
 ## Searches that found nothing in `primarysource` (2026-12-20)
@@ -69,3 +69,38 @@ The owner asked for `vmwp.pdb/85752295EA92963A5E5CF350E52748AD1` (the id read fr
 through `serve --upstream msdl`. The redirect was followed, TLS to the blob host validated, the store accepted the file's
 GUID and age, and the server returned 200 with 8712192 bytes; a second request was answered from the cache.
 
+
+## Read: Ghidra's PDB symbol server code (2026-12-21)
+
+Ghidra 12.0.4 PUBLIC, installed at `C:\ghidra_12.0.4_PUBLIC`, read-only, nothing executed. No `primarysource` collection
+holds Ghidra material (`msdocs` and `chm` not searched for it beyond the 2026-12-20 search). The cited files are
+`Ghidra/Features/PDB/lib/PDB-src.zip` (Java source, entries under `pdb/`), `docs/README_PDB.html` and
+`Ghidra/Configurations/Public_Release/data/PDB_SYMBOL_SERVER_URLS.pdburl`. Tag: [C] read in the cited file, [U] not
+confirmed.
+
+- [C] An HTTP(S) symbol server is accepted: `HttpSymbolServer.isHttpSymbolServerLocation` matches `(!?)(http(s?)://.*)`;
+  a leading `!` marks it trusted. Plain `http://127.0.0.1:<port>` matches. A trailing `/` is appended to the base.
+- [C] Settings are Ghidra preferences, not a project option: `PdbSymbolServer.Symbol_Storage_Directory` (one local
+  directory, the store that downloads are written to) and `PdbSymbolServer.Symbol_Search_Path` (servers joined by `;`),
+  read and written through `Preferences` (`pdb/PdbPlugin.java`). The GUI is File, Load PDB File..., Config.
+  `README_PDB.html` names File -> Load PDB File as the download entry.
+- [C] An untrusted server is skipped unless the search passes `ALLOW_UNTRUSTED` (`SymbolServerService.find`), so the
+  loopback server must be added trusted (`!http://127.0.0.1:<port>`) or the dialog must allow untrusted ones.
+- [C] The path asked for is `<name>/<GUID uppercase, no dashes><age lowercase hex>/<name>`, then the same directory with
+  the last extension character replaced by `_` (`foo.pd_`). Index level is read from the server: `HEAD index2.txt` gives
+  level 2 (`<first two letters lowercase>/<name>/...`), anything else level 1 (`AbstractSymbolServer.detectStorageLevel`,
+  `getFileDir`, `getUniqueFileDir`; `SymbolFileInfo.getUniqueDirName`). An old-style PDB id uses an 8-digit hex
+  signature in place of the GUID.
+- [C] Validity probe: `HEAD /` or `HEAD /pingme.txt`, either answered 200 (`HttpSymbolServer.isValid`). Lookups use
+  `HEAD` (200 only counts) then `GET`; the user agent is `Ghidra_HttpSymbolServer_client`; 10 second timeouts.
+  A server that answers `HEAD` with 405 or 404 is not found by Ghidra.
+- [C] A local store (the Storage Directory) treats `000admin` (lowercase) and `pingme.txt` as the marks of an initialised
+  directory, `index2.txt` as level 2, and guesses level 1 or 2 from `*.pdb` subdirectories when they are missing
+  (`LocalSymbolStore`). Ghidra writes the three files itself when it creates a store. `000admin` content is not read.
+- [C] `.ptr` is not mentioned anywhere under `pdb/symbolserver`: a `file.ptr` is not followed.
+- [C] Well-known list shipped: `https://msdl.microsoft.com/download/symbols/` plus two others (`.pdburl` file).
+- [U] Redirect handling (`ghidra.net.HttpClients`, in the Framework jar, not read) and proxy settings.
+- [U] Whether the PDB analyser itself, as opposed to the Load PDB File dialog, consults the search path at import time
+  without a click, and where `Preferences` stores the two values on this machine (the user settings directory).
+- [U] Whether 12.0.4's parser needs `msdia140.dll` (`README_PDB.html` says the native `pdb.exe` does; it also says a
+  pure Java reader is coming, and the source holds a `pdb2/pdbreader` package).
