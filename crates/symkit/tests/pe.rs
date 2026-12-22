@@ -120,7 +120,10 @@ fn row_pe_limits() {
     for v in [0x9000, u32::MAX] {
         let mut file = good();
         put32(&mut file, dir, v);
-        assert!(read(&file).is_ok_and(|info| info.codeview.is_none()), "{v:#x}");
+        assert!(
+            read(&file).is_ok_and(|info| info.codeview.is_none()),
+            "{v:#x}"
+        );
     }
     for (at, v) in [
         (dir + 4, 28 * 65),
