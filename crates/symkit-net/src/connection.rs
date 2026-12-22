@@ -390,6 +390,17 @@ fn respond(
         conn.respond(response)?;
         return Ok(None);
     }
+    // Ghidra's PDB loader and Microsoft's own clients ask a server for `/` or `/pingme.txt` before using it
+    // (`docs/sources.md`, Ghidra 12.0.4). Both are answered here and neither touches the cache or an upstream.
+    let ping = sanitize_path(&head.path).is_ok_and(|path| match path.segments() {
+        [] => true,
+        [name] => name == "pingme.txt",
+        _ => false,
+    });
+    if ping {
+        conn.respond(close(text(200)))?;
+        return Ok(None);
+    }
     let (found, failure) = key_of(&head.path).map_or((None, None), |key| {
         let answer = find(shared, &key);
         (answer.found, answer.failure)

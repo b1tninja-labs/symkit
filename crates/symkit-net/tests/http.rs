@@ -199,8 +199,6 @@ fn row_http_get_head() {
         format!("/x/app.pdb/{id}/app.pdb"),
         format!("/app.pdb/{id}/..%2Fapp.pdb"),
         format!("/../app.pdb/{id}/app.pdb"),
-        "/".to_owned(),
-        "/pingme.txt".to_owned(),
     ] {
         assert_eq!(get(address, &path).status, 404, "{path}");
     }
@@ -344,7 +342,7 @@ fn connections_over_the_cap_are_refused() {
     drop(held);
     // The slot comes back once the server has seen the close.
     let deadline = Instant::now() + Duration::from_secs(10);
-    while get(address, "/").status != 404 {
+    while get(address, "/missing").status != 404 {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -418,7 +416,8 @@ fn configured_hosts_are_accepted_when_non_loopback_is_allowed() {
         address,
         b"GET / HTTP/1.1\r\nHost: symbols.example\r\nConnection: close\r\n\r\n",
     );
-    assert_eq!(parse(&answer).status, 404);
+    // The configured name is let through: the answer is the liveness probe, not a 400.
+    assert_eq!(parse(&answer).status, 200);
 }
 
 #[test]
@@ -428,9 +427,25 @@ fn row_http_redirect_mode() {
 }
 
 #[test]
-#[ignore = "row `http.admin-files` not built: see ROADMAP.md"]
 fn row_http_admin_files() {
-    panic!("row not built: http.admin-files; implement it and remove #[ignore]");
+    let temp = Temp::new();
+    let address = serving(&temp, &pdb(16));
+    // The probes Ghidra's loader makes before it uses a server: `HEAD /` and `HEAD /pingme.txt`, then a lookup.
+    for path in ["/", "/pingme.txt"] {
+        for method in ["HEAD", "GET"] {
+            let got = request(address, method, path, "");
+            assert_eq!(got.status, 200, "{method} {path}");
+        }
+    }
+    // Nothing else of that kind is answered, and a probe is not exempt from the Host check.
+    for path in ["/index2.txt", "/000admin", "/pingme.txt/x"] {
+        assert_eq!(get(address, path).status, 404, "{path}");
+    }
+    let port = address.port();
+    let bad = format!(
+        "GET /pingme.txt HTTP/1.1\r\nHost: evil.example:{port}\r\nConnection: close\r\n\r\n"
+    );
+    assert_eq!(parse(&exchange(address, bad.as_bytes())).status, 400);
 }
 
 /// The "never followed" half of `http.no-ptr`. The row stays open: a pointer is not read or validated either.

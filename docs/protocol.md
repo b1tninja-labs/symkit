@@ -97,7 +97,7 @@ reader (page map, stream directory, stream 1) with bounds checks on every count,
 | Client | Configuration | Tag |
 |---|---|---|
 | WinDbg and the Windows debuggers | `_NT_SYMBOL_PATH` = `srv*<local cache>*http://127.0.0.1:<port>`; symkit must answer as a plain HTTP symbol store (rows 1, 3, 11). | [W] syntax; [U] that a loopback `http` URL is accepted without TLS |
-| Ghidra | a symbol-server directory in two-tier layout, with `000admin` marker content, added in the PDB analyser's symbol server settings. | [U] (no Ghidra source read; verify against the Ghidra version in use) |
+| Ghidra | an HTTP server URL marked trusted with a `!` prefix (`!http://127.0.0.1:<port>`) in Ghidra's symbol search path, or a local download directory in the one-tier `<name>/<id>/<name>` layout. Ghidra probes `HEAD /` or `HEAD /pingme.txt` (200 needed), then uses `HEAD` and `GET`; `000admin` is never read. | [C] Ghidra 12.0.4 source, `docs/sources.md`; redirect handling [U] |
 
 ## 7. Terms of use
 
