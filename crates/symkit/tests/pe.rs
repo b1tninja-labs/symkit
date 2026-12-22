@@ -116,9 +116,13 @@ fn row_pe_limits() {
     assert!(read(&good()).unwrap().codeview.is_some());
     let dir = OPTIONAL + 96 + 48;
     // Counts and addresses out of range, and records cut short.
+    // A debug directory address no section maps is no debug directory (`pekit`), so no id; it is never a panic.
+    for v in [0x9000, u32::MAX] {
+        let mut file = good();
+        put32(&mut file, dir, v);
+        assert!(read(&file).is_ok_and(|info| info.codeview.is_none()), "{v:#x}");
+    }
     for (at, v) in [
-        (dir, 0x9000),
-        (dir, u32::MAX),
         (dir + 4, 28 * 65),
         (dir + 4, u32::MAX),
         (RAW + 16, u32::MAX),

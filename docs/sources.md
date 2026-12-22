@@ -104,3 +104,26 @@ confirmed.
   without a click, and where `Preferences` stores the two values on this machine (the user settings directory).
 - [U] Whether 12.0.4's parser needs `msdia140.dll` (`README_PDB.html` says the native `pdb.exe` does; it also says a
   pure Java reader is coming, and the source holds a `pdb2/pdbreader` package).
+
+## Measured: Microsoft's own clients (2026-12-22)
+
+`symkit serve` (build `e92fe82`) on `127.0.0.1:8057`, an empty cache, the read-only `hv` index, no upstream. The clients were
+pointed at a recording TCP relay on 8058 (the server keeps no request log; the relay rewrote `Host` to the bind address,
+because `Host: 127.0.0.1:8058` is answered 400 by the rebind check, which is correct). Symbol path
+`SRV*<empty dir>*http://127.0.0.1:8058`. Client build 10.0.28000.2270 (Windows Kits 10 Debuggers x64).
+
+| Client | What it sent, in order | Result |
+|---|---|---|
+| `symchk C:\Windows\System32\vmwp.exe /s ...` | `GET /index2.txt` (404), then `GET /vmwp.pdb/85752295EA92963A5E5CF350E52748AD1/vmwp.pdb` | 200, 8712192 bytes saved under `vmwp.pdb\<id>\`; `PDB Matched: TRUE`. A zero-byte `pingme.txt` was created locally and never requested. |
+| `cdb` on `hostname.exe`, `.reload /f vmwp.exe=140000000,38f000` | `GET /index2.txt` (404); `ntdll.pdb/<id>/ntdll.pdb`, then `ntdll.pd_`, then `file.ptr` (all three 404, ntdll is not in the index); then the `vmwp.pdb` GET as above | `lm` showed `(pdb symbols)` from the downloaded file; `x vmwp!*Main*` listed `__scrt_common_main_seh`. |
+
+Every request was `GET`; no client sent `HEAD`, a `Range`, or a request for `pingme.txt`. Headers on each:
+`Accept-Encoding: gzip`, `X-TFS-FedAuthRedirect: Suppress`, `Accept: application/msfz0, */*;q=0.9`,
+`User-Agent: Microsoft-Symbol-Server/10.0.28000.2270`, `Connection: Keep-Alive`, `Cache-Control: no-cache`. Case was kept
+as in the image's debug directory (upper-case id, lower-case `vmwp.pdb`). symkit ignored `Accept` and `Accept-Encoding`
+and served the plain PDB, which both clients accepted. A loopback `http` URL needed no TLS (promotes the `[U]` in
+`docs/protocol.md` section 6, which this pass did not edit). The probe order for a missing PDB is `.pdb`, `.pd_`, `file.ptr`.
+
+Not done: step 3 (no downloads from the public server). `vmms.pdb` and `vmcompute.pdb` are already in the index, so no
+file was missing. Mismatches: the server has no request log (ROADMAP `cli.request-log`). `!lmi` printed "Cannot read Image
+header" only because the module was a synthetic reload on a stand-in process, not a symkit fault.
