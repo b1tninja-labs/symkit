@@ -22,6 +22,9 @@ use tlskit_io::clock::MonotonicClock;
 use tlskit_io::random::server_inputs;
 use tlskit_io::tcp::TcpDriver;
 
+#[path = "../../symkit/tests/common/cab.rs"]
+mod cab;
+
 const GUID: [u8; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
 const PAGE: usize = 512;
 
@@ -563,19 +566,85 @@ fn row_up_write_through() {
     assert_eq!(temp.count(".tmp"), 0);
 
     // Only a 404 is remembered.
+    // (A 404 costs two requests: the name, then its `_` form.)
     assert_eq!(ask(server, "GET", "gone.pdb").0, 404);
     assert_eq!(ask(server, "GET", "gone.pdb").0, 404);
-    assert_eq!(fake.hits(), 4);
+    assert_eq!(fake.hits(), 5);
     let fresh = Temp::new();
     let server = fresh.serve(settings(&fake), PATIENCE);
     assert_eq!(ask(server, "GET", "broken.pdb").0, 502);
     assert_eq!(ask(server, "GET", "broken.pdb").0, 502);
-    assert_eq!(fake.hits(), 6);
+    assert_eq!(fake.hits(), 7);
 
     // What cannot be verified is not asked for.
     assert_eq!(ask(server, "GET", "image.dll").0, 404);
     assert_eq!(ask(server, "GET", "a.pd_").0, 404);
-    assert_eq!(fake.hits(), 6);
+    assert_eq!(fake.hits(), 7);
+}
+
+#[test]
+fn row_up_write_through_compressed() {
+    let good = pdb(GUID);
+    let fake = {
+        let good = good.clone();
+        Fake::start(move |request| {
+            match request
+                .split('/')
+                .nth(5)
+                .and_then(|last| last.split(' ').next())
+                .unwrap()
+            {
+                "a.pd_" => Answer::ok(&cab::cabinet(cab::Kind::Mszip, &[("x.pdb", &good)], None)),
+                "other.pd_" => Answer::ok(&cab::cabinet(
+                    cab::Kind::Mszip,
+                    &[("x.pdb", &pdb([9; 16]))],
+                    None,
+                )),
+                "bomb.pd_" => Answer::ok(&cab::cabinet(
+                    cab::Kind::Bomb,
+                    &[("x.pdb", &vec![0; 40 << 20])],
+                    None,
+                )),
+                _ => Answer::status("404 Not Found", "", b""),
+            }
+        })
+    };
+    let temp = Temp::new();
+    let server = temp.serve(settings(&fake), PATIENCE);
+
+    // The upstream has no `a.pdb`: the `_` form is fetched, expanded, verified and stored under the requested name.
+    let (status, _, body) = ask(server, "GET", "a.pdb");
+    assert_eq!((status, body == good), (200, true));
+    assert_eq!(std::fs::read(temp.entry("a.pdb")).unwrap(), good);
+    let seen = fake.requests();
+    assert!(seen[0].starts_with(&format!(
+        "GET /download/symbols/a.pdb/{}/a.pdb HTTP/1.1\r\n",
+        id()
+    )));
+    assert!(seen[1].starts_with(&format!(
+        "GET /download/symbols/a.pdb/{}/a.pd_ HTTP/1.1\r\n",
+        id()
+    )));
+    assert_eq!(ask(server, "HEAD", "a.pdb").0, 200);
+    assert_eq!(fake.hits(), 2, "the second answer is from the cache");
+
+    // A cabinet of another file is refused, quarantined, and not downloaded again at once.
+    assert_eq!(ask(server, "GET", "other.pdb").0, 502);
+    assert!(!temp.entry("other.pdb").exists());
+    assert_eq!(temp.count(".rejected"), 1);
+    assert_eq!(ask(server, "GET", "other.pdb").0, 502);
+    assert_eq!(fake.hits(), 4);
+
+    // A bomb is refused at the expanded-size cap (a cabinet of a few hundred bytes claiming 40 MiB is below the 1 GiB
+    // default, so it expands to zeros, which are not a PDB).
+    assert_eq!(ask(server, "GET", "bomb.pdb").0, 502);
+    assert!(!temp.entry("bomb.pdb").exists());
+    assert_eq!(temp.count(".tmp"), 0);
+
+    // Nothing on either name is a 404 that is remembered.
+    assert_eq!(ask(server, "GET", "gone.pdb").0, 404);
+    assert_eq!(ask(server, "GET", "gone.pdb").0, 404);
+    assert_eq!(fake.hits(), 8);
 }
 
 /// Eight requests for one key at once.
@@ -607,18 +676,18 @@ fn row_up_single_flight() {
 
 #[test]
 fn row_up_limits() {
-    // Token bucket: one fetch, then none for an hour.
+    // Token bucket: a 404 costs two fetches (the name and its `_` form), then none for an hour.
     let fake = Fake::start(|_| Answer::status("404 Not Found", "", b""));
     let temp = Temp::new();
     let mut one = settings(&fake);
-    one.burst = 1;
+    one.burst = 2;
     one.period = Duration::from_secs(3600);
     let server = temp.serve(one, PATIENCE);
     assert_eq!(ask(server, "GET", "a.pdb").0, 404);
     let (status, head, _) = ask(server, "GET", "b.pdb");
     assert_eq!(status, 503);
     assert!(head.contains("Retry-After: 3"), "{head}");
-    assert_eq!(fake.hits(), 1);
+    assert_eq!(fake.hits(), 2);
 
     // Circuit breaker: three failures, then rest.
     let fake = Fake::start(|_| Answer::status("500 Internal Server Error", "", b""));

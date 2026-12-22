@@ -283,9 +283,3 @@ fn row_resolve_provenance() {
         (Source::None, None, None, vec![], None, Some(at(4600)))
     );
 }
-
-#[test]
-#[ignore = "row `resolve.compressed` not built: see ROADMAP.md"]
-fn row_resolve_compressed() {
-    panic!("row not built: resolve.compressed; implement it and remove #[ignore]");
-}

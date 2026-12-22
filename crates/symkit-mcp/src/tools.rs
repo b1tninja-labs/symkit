@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use jsoncore::{EncodeOptions, Value};
+use symkit::expand::CompressedLimits;
 use symkit::key::{FileName, SymbolId, SymbolKey};
 use symkit::pdb::{self, PdbError, PdbKeyReader};
 use symkit::pe;
@@ -259,7 +260,8 @@ fn resolve_spending(
         .into_iter()
         .collect();
     let mut resolver = Resolver::new(indexes, cache, upstreams, Box::new(SystemClock))
-        .with_flights(Arc::clone(&server.flights));
+        .with_flights(Arc::clone(&server.flights))
+        .with_compressed(CompressedLimits::default());
     if let Some(spend) = &spend {
         resolver = resolver.with_budget(Budget {
             deadline: spend.deadline,

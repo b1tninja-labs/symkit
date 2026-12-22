@@ -9,6 +9,7 @@ readme = "../../README.md"
 publish = false # `symkit` is taken on crates.io (0.6.1, 2026-12-20); see own.name in ROADMAP.md
 
 [dependencies]
+cabkit = { path = "../../../cabkit/crates/cabkit" }
 cryptokit = { path = "../../../cryptokit", default-features = false, features = ["sha2"] }
 pekit = { path = "../../../pekit" }
 

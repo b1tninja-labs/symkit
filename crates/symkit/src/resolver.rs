@@ -2,13 +2,15 @@
 //! negative cache, local indexes, cache, upstreams. A front end supplies the parts and cannot reorder them.
 //!
 //! One fetch per key is enforced here among the resolvers that share a [`Flights`]; rate limits and deadlines on the
-//! wire belong to the [`Upstream`]. Compressed variants are a later row.
+//! wire belong to the [`Upstream`]. A compressed variant (`name.pd_`) is tried only after an upstream says 404 to the
+//! plain name, and only when [`Resolver::with_compressed`] was called.
 
 use std::fs::File;
 use std::io::{self, Read};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::expand::{CompressedLimits, expand, read_cabinet};
 use crate::flight::{Flights, Outcome, Turn};
 use crate::key::SymbolKey;
 use crate::store::{Clock, Pin, StoreError};
@@ -157,6 +159,11 @@ pub trait Upstream {
     fn name(&self) -> &str;
     /// Asks for `key` within `budget`. The body, when there is one, keeps to the same budget as it is read.
     fn fetch(&self, key: &SymbolKey, budget: &Budget) -> Fetch;
+    /// Asks for the compressed variant of `key` (the file name with its last character replaced by `_`), a cabinet
+    /// holding the one file. `key` is the requested key, not the compressed one. The default asks for nothing.
+    fn fetch_compressed(&self, _key: &SymbolKey, _budget: &Budget) -> Fetch {
+        Fetch::Skipped
+    }
     /// Requests sent so far, redirects included.
     fn requests(&self) -> u64 {
         0
@@ -175,6 +182,10 @@ impl<T: Upstream + ?Sized> Upstream for Arc<T> {
 
     fn fetch(&self, key: &SymbolKey, budget: &Budget) -> Fetch {
         (**self).fetch(key, budget)
+    }
+
+    fn fetch_compressed(&self, key: &SymbolKey, budget: &Budget) -> Fetch {
+        (**self).fetch_compressed(key, budget)
     }
 
     fn requests(&self) -> u64 {
@@ -222,6 +233,7 @@ pub struct Resolver {
     clock: Box<dyn Clock>,
     flights: Option<Arc<Flights>>,
     budget: Option<Budget>,
+    compressed: Option<CompressedLimits>,
 }
 
 impl Resolver {
@@ -240,7 +252,16 @@ impl Resolver {
             clock,
             flights: None,
             budget: None,
+            compressed: None,
         }
+    }
+
+    /// Asks each upstream for `name.pd_` after it said 404 to a `.pdb` name, expands the cabinet within `limits`,
+    /// verifies the result as any other file and stores it under the requested name.
+    #[must_use]
+    pub fn with_compressed(mut self, limits: CompressedLimits) -> Self {
+        self.compressed = Some(limits);
+        self
     }
 
     /// Makes concurrent misses of one key, among resolvers that share `flights`, one upstream fetch.
@@ -346,6 +367,47 @@ impl Resolver {
         answer
     }
 
+    /// Maps what the store said to what the caller is told, quarantining a refusal in the cache's memory.
+    fn stored(
+        &self,
+        key: &SymbolKey,
+        result: Result<Found, StoreError>,
+    ) -> Result<Found, FetchError> {
+        result.map_err(|error| match error {
+            StoreError::TooLarge => FetchError::TooLarge,
+            StoreError::Io(e) if e.kind() == io::ErrorKind::FileTooLarge => FetchError::TooLarge,
+            StoreError::Rejected(_) => {
+                self.cache.record_rejected(key);
+                FetchError::Rejected
+            }
+            StoreError::Io(_) | StoreError::Path => FetchError::Failed,
+        })
+    }
+
+    /// Expands a cabinet body and stores the one file in it under `key`.
+    fn store_compressed(
+        &self,
+        key: &SymbolKey,
+        body: &mut dyn Read,
+        upstream: &str,
+        limits: &CompressedLimits,
+    ) -> Result<Found, FetchError> {
+        let cabinet = read_cabinet(body, limits)?;
+        let bytes = match expand(&cabinet, limits) {
+            Ok(bytes) => bytes,
+            Err(FetchError::Rejected) => {
+                self.cache.record_rejected(key);
+                return Err(FetchError::Rejected);
+            }
+            Err(why) => return Err(why),
+        };
+        drop(cabinet);
+        self.stored(
+            key,
+            self.cache.store(key, &mut io::Cursor::new(bytes), upstream),
+        )
+    }
+
     /// The upstreams in order, writing through the cache. A miss is recorded only when every one of them said 404.
     fn ask(&self, key: &SymbolKey, budget: &Budget) -> Answer {
         if self.cache.refused(key) {
@@ -353,29 +415,50 @@ impl Resolver {
         }
         let mut all_not_found = true;
         let mut failure = None;
+        let compressible = key.file.as_str().len() > 4
+            && key
+                .file
+                .as_str()
+                .get(key.file.as_str().len() - 4..)
+                .is_some_and(|e| e.eq_ignore_ascii_case(".pdb"));
         for upstream in &self.upstreams {
-            match upstream.fetch(key, budget) {
-                Fetch::Body(mut body) => match self.cache.store(key, &mut body, upstream.name()) {
-                    Ok(found) => {
-                        let mut answer = self.answer(Source::Upstream, Some(found));
-                        answer.provenance.upstream = Some(upstream.name().to_owned());
-                        return answer;
-                    }
-                    Err(error) => {
-                        all_not_found = false;
-                        failure = Some(match error {
-                            StoreError::TooLarge => FetchError::TooLarge,
-                            StoreError::Io(e) if e.kind() == io::ErrorKind::FileTooLarge => {
-                                FetchError::TooLarge
+            let mut fetched = upstream.fetch(key, budget);
+            if let (Fetch::NotFound, Some(limits), true) =
+                (&fetched, &self.compressed, compressible)
+            {
+                match upstream.fetch_compressed(key, budget) {
+                    Fetch::Body(mut body) => {
+                        match self.store_compressed(key, &mut body, upstream.name(), limits) {
+                            Ok(found) => {
+                                let mut answer = self.answer(Source::Upstream, Some(found));
+                                answer.provenance.upstream = Some(upstream.name().to_owned());
+                                return answer;
                             }
-                            StoreError::Rejected(_) => {
-                                self.cache.record_rejected(key);
-                                FetchError::Rejected
+                            Err(why) => {
+                                all_not_found = false;
+                                failure = Some(why);
                             }
-                            StoreError::Io(_) | StoreError::Path => FetchError::Failed,
-                        });
+                        }
+                        continue;
                     }
-                },
+                    Fetch::Failed(why) => fetched = Fetch::Failed(why),
+                    Fetch::NotFound | Fetch::Skipped => {}
+                }
+            }
+            match fetched {
+                Fetch::Body(mut body) => {
+                    match self.stored(key, self.cache.store(key, &mut body, upstream.name())) {
+                        Ok(found) => {
+                            let mut answer = self.answer(Source::Upstream, Some(found));
+                            answer.provenance.upstream = Some(upstream.name().to_owned());
+                            return answer;
+                        }
+                        Err(why) => {
+                            all_not_found = false;
+                            failure = Some(why);
+                        }
+                    }
+                }
                 Fetch::NotFound => {}
                 Fetch::Failed(why) => {
                     all_not_found = false;

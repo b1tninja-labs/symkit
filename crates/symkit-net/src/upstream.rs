@@ -277,12 +277,20 @@ impl SymbolServer {
         self.base.host.to_string()
     }
 
-    /// The URL of `key`: `<base>/<file>/<id>/<file>`.
-    fn url(&self, key: &SymbolKey) -> Result<HttpsUrl, UrlError> {
-        let file = segment(key.file.as_str());
+    /// The URL of `key`: `<base>/<file>/<id>/<file>`; with `compressed`, the last segment is the `_` name.
+    fn url(&self, key: &SymbolKey, compressed: bool) -> Result<HttpsUrl, UrlError> {
+        let name = key.file.as_str();
+        let file = segment(name);
+        let last = if compressed {
+            let mut shorter = name.to_owned();
+            shorter.pop();
+            segment(&shorter) + "_"
+        } else {
+            file.clone()
+        };
         let path = self.base.path_and_query().trim_end_matches('/');
         HttpsUrl::parse(&format!(
-            "https://{}:{}{path}/{file}/{}/{file}",
+            "https://{}:{}{path}/{file}/{}/{last}",
             self.base.host,
             self.base.port,
             key.id.as_str()
@@ -290,9 +298,14 @@ impl SymbolServer {
     }
 
     /// Follows allowed redirects to the content. `Ok(None)` is a 404.
-    fn get(&self, key: &SymbolKey, budget: &Budget) -> Result<Option<Reply>, FetchError> {
+    fn get(
+        &self,
+        key: &SymbolKey,
+        compressed: bool,
+        budget: &Budget,
+    ) -> Result<Option<Reply>, FetchError> {
         let cap = self.max_bytes.min(budget.max_bytes);
-        let mut url = self.url(key).map_err(|_| FetchError::Failed)?;
+        let mut url = self.url(key, compressed).map_err(|_| FetchError::Failed)?;
         let mut hops = 0;
         loop {
             self.requests.fetch_add(1, Ordering::Relaxed);
@@ -335,12 +348,9 @@ impl SymbolServer {
     }
 }
 
-impl Upstream for SymbolServer {
-    fn name(&self) -> &str {
-        &self.name
-    }
-
-    fn fetch(&self, key: &SymbolKey, budget: &Budget) -> Fetch {
+impl SymbolServer {
+    /// One fetch of the plain or the compressed (`_`) name of `key`, within the limits.
+    fn fetch_one(&self, key: &SymbolKey, compressed: bool, budget: &Budget) -> Fetch {
         if !wanted(key) {
             return Fetch::Skipped;
         }
@@ -352,7 +362,7 @@ impl Upstream for SymbolServer {
             Ok(permit) => permit,
             Err(why) => return Fetch::Failed(why),
         };
-        match self.get(key, budget) {
+        match self.get(key, compressed, budget) {
             Ok(Some(reply)) => Fetch::Body(Box::new(Body { reply, permit })),
             Ok(None) => {
                 self.limits.succeeded();
@@ -365,6 +375,20 @@ impl Upstream for SymbolServer {
                 Fetch::Failed(why)
             }
         }
+    }
+}
+
+impl Upstream for SymbolServer {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn fetch(&self, key: &SymbolKey, budget: &Budget) -> Fetch {
+        self.fetch_one(key, false, budget)
+    }
+
+    fn fetch_compressed(&self, key: &SymbolKey, budget: &Budget) -> Fetch {
+        self.fetch_one(key, true, budget)
     }
 
     fn requests(&self) -> u64 {

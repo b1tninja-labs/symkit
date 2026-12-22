@@ -10,6 +10,7 @@ use httpkit::conn::{
 };
 use httpkit::{Authority, CloseStage, Host, RangeOutcome, evaluate_range, sanitize_path};
 
+use symkit::expand::CompressedLimits;
 use symkit::key::{FileName, SymbolId, SymbolKey};
 use symkit::net::RequestError;
 use symkit::resolver::{
@@ -351,6 +352,7 @@ fn find(shared: &Shared, key: &SymbolKey) -> Answer {
     Resolver::new(indexes, cache, upstreams, Box::new(SystemClock))
         .with_flights(Arc::clone(&shared.flights))
         .with_budget(Budget::new(shared.config.fetch_timeout, u64::MAX))
+        .with_compressed(CompressedLimits::default())
         .resolve(key, false)
 }
 
