@@ -180,5 +180,40 @@ written to; pointing a local index at it is a read-only operation.
 1. Start `symsrvkit serve` on loopback; it must answer `HEAD` as well as `GET`, and return 200 for `/pingme.txt`.
 2. In Ghidra open a program, File, Load PDB File..., Config. Set the Symbol Storage Directory to an empty local folder.
 3. Add the server `!http://127.0.0.1:<port>` (the `!` marks it trusted; otherwise it is skipped), then Load.
-4. Read symsrvkit's request log: expect `HEAD /pingme.txt`, `HEAD /index2.txt` (404 is right), then `HEAD` and `GET` of
-   `/<name>.pdb/<GUID><age>/<name>.pdb`, with user agent `Ghidra_HttpSymbolServer_client`.
+4. From the source read, expect `HEAD /pingme.txt`, `HEAD /index2.txt` (404 is right), then `HEAD` and `GET` of
+   `/<name>.pdb/<GUID><age>/<name>.pdb`, with user agent `Ghidra_HttpSymbolServer_client`. These requests have not been
+   observed: symsrvkit writes no request log (ROADMAP `cli.request-log`).
+
+### Headless analysis
+
+Measured 2026-12-22 with Ghidra 12.0.4 (`docs/sources.md`, "Measured: Ghidra headless through the proxy"). The symbol
+server has to be configured by a pre-script (`-preScript`), before analysis. Setting the
+`PdbSymbolServer.Symbol_Storage_Directory` and `PdbSymbolServer.Symbol_Search_Path` preferences from the script did not
+work: the download could not be saved (`Unsupported`, from `SameDirSymbolStore`). Building the service and saving it did.
+`<store dir>` is the directory Ghidra downloads into and `<port>` is the port of `symsrvkit serve`:
+
+```java
+import java.io.File;
+import java.util.List;
+import ghidra.app.script.GhidraScript;
+import pdb.PdbPlugin;
+import pdb.symbolserver.*;
+
+public class SetSymSrv extends GhidraScript {
+    @Override
+    protected void run() throws Exception {
+        File dir = new File("<store dir>");
+        if (!new File(dir, "000admin").exists()) {
+            LocalSymbolStore.create(dir, 1);
+        }
+        SymbolServerService svc = new SymbolServerService(
+            new LocalSymbolStore(dir),
+            List.of(HttpSymbolServer.createTrusted("http://127.0.0.1:<port>")));
+        PdbPlugin.saveSymbolServerServiceConfig(svc);
+    }
+}
+```
+
+A first run against an empty proxy cache ended with no PDB while the proxy was still downloading from Microsoft. It used
+the preference setup, so its cause is not established. If a run finds nothing, check that the proxy holds the file and run
+the analysis again.

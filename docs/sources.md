@@ -101,7 +101,8 @@ confirmed.
 - [C] Well-known list shipped: `https://msdl.microsoft.com/download/symbols/` plus two others (`.pdburl` file).
 - [U] Redirect handling (`ghidra.net.HttpClients`, in the Framework jar, not read) and proxy settings.
 - [U] Whether the PDB analyser itself, as opposed to the Load PDB File dialog, consults the search path at import time
-  without a click, and where `Preferences` stores the two values on this machine (the user settings directory).
+  without a click, and where `Preferences` stores the two values on this machine (the user settings directory). Partly
+  answered for headless analysis on 2026-12-22 ("Measured: Ghidra headless through the proxy", below).
 - [U] Whether 12.0.4's parser needs `msdia140.dll` (`README_PDB.html` says the native `pdb.exe` does; it also says a
   pure Java reader is coming, and the source holds a `pdb2/pdbreader` package).
 
@@ -127,3 +128,28 @@ and served the plain PDB, which both clients accepted. A loopback `http` URL nee
 Not done: step 3 (no downloads from the public server). `vmms.pdb` and `vmcompute.pdb` are already in the index, so no
 file was missing. Mismatches: the server has no request log (ROADMAP `cli.request-log`). `!lmi` printed "Cannot read Image
 header" only because the module was a synthetic reload on a stand-in process, not a symsrvkit fault.
+
+## Measured: Ghidra headless through the proxy (2026-12-22)
+
+Ghidra 12.0.4 `analyzeHeadless` importing `C:\Windows\System32\vmwp.exe`, against `symsrvkit serve --upstream msdl` on a
+loopback port. The server was added as a trusted `http://127.0.0.1:<port>`. Manual runs read from Ghidra's own logs; no
+test repeats them.
+
+| Run | Symbol server set up by the pre-script as | Proxy cache | Result |
+|---|---|---|---|
+| 1 | the two `PdbSymbolServer.*` preferences | cold | no PDB: "Skipping PDB processing: failed to locate PDB file in configured locations". The proxy was still downloading from Microsoft when the run ended. |
+| 2 | the same preferences | warm | no PDB: saving the download failed, `java.io.IOException: Unsupported` from `SameDirSymbolStore.putStream` |
+| 3 | a `SymbolServerService` saved with `PdbPlugin.saveSymbolServerServiceConfig` | warm | the PDB was downloaded, stored, parsed and applied |
+
+- In run 3 the PDB Universal analyzer fetched `vmwp.pdb/85752295EA92963A5E5CF350E52748AD1/vmwp.pdb` (8712192 bytes) through
+  the proxy into its local symbol store. The stored file and the proxy's cached file have the same SHA-256
+  (`2d651910a37f6bbe0694293135eb64bedda50aef14f3d572c524aaf56dbf3b46`). Analysis succeeded.
+- Run 3 also logged many `Could not create Data at address ... (DemangledVariable)` errors from Ghidra's applicator. They
+  were not investigated.
+- The cause of run 1's failure is **not established**. It used the preference-based setup, which also failed in run 2 with
+  a warm cache, so the cold cache cannot be named as the cause, and neither can a timeout.
+- Not observed: which requests Ghidra sent (`HEAD`, `GET`, the probes). symsrvkit keeps no request log
+  (ROADMAP `cli.request-log`) and no relay was used.
+- Not tried: the GUI (File, Load PDB File...), and any module other than `vmwp`.
+
+The script that worked is in [architecture.md](architecture.md) section 9.
