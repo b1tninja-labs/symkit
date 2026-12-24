@@ -8,11 +8,15 @@
 use std::io::{self, Read};
 
 use cabkit::cab::{Blocks, Cabinet, Compression};
-use cabkit::lzx::{LzxDecoder, max_window};
+use cabkit::lzx::LzxDecoder;
 use cabkit::mszip::MszipDecoder;
 use cabkit::{Error, Limits};
 
 use crate::resolver::FetchError;
+
+/// The largest window of cabinet LZX, 2^21 bytes. The window is the decoder's memory and not output, so it is not held
+/// to [`CompressedLimits::max_expanded`], which a lookup lowers to what is left of its byte budget.
+const MAX_LZX_WINDOW: usize = 1 << 21;
 
 /// The caps on one compressed file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -185,7 +189,7 @@ pub fn expand<'a>(bytes: &'a [u8], limits: &CompressedLimits) -> Result<Expanded
         Compression::Stored => Decoder::Stored,
         Compression::Mszip => Decoder::Mszip(MszipDecoder::new()),
         Compression::Lzx { window } => Decoder::Lzx(Box::new(
-            LzxDecoder::new(window, max_window(&cab_limits)).map_err(|e| refuse(&e))?,
+            LzxDecoder::new(window, MAX_LZX_WINDOW).map_err(|e| refuse(&e))?,
         )),
         Compression::Quantum => return Err(FetchError::Rejected),
     };

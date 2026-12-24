@@ -551,3 +551,36 @@ fn row_resolve_budget_bounds_the_expanded_file() {
     assert_eq!(with(short - 1), (Some(FetchError::TooLarge), 0));
     assert_eq!(with(short + 1), (None, 2));
 }
+
+/// The LZX window is the decoder's memory, not output: a budget that fits the file but not the window the cabinet
+/// declares neither refuses the file nor quarantines it.
+#[test]
+fn row_resolve_budget_smaller_than_the_lzx_window() {
+    let good = pdb(GUID);
+    let mut cab = cabinet(Kind::Lzx, &[("a.pdb", &good)], None);
+    // typeCompress of the one CFFOLDER: LZX with a 2^21 window.
+    cab[42..44].copy_from_slice(&0x1503_u16.to_le_bytes());
+    let has = Has {
+        compressed: Some(cab),
+        ..Has::default()
+    };
+    let temp = Temp::new();
+    let with = |max_bytes: u64| {
+        let answer = Resolver::new(
+            Vec::new(),
+            temp.store(),
+            vec![Box::new(Fake(Rc::default(), has.clone()))],
+            Box::new(SystemClock),
+        )
+        .with_compressed(CompressedLimits::default())
+        .with_budget(Budget::new(Duration::from_secs(60), max_bytes))
+        .resolve(&key(), false);
+        answer.failure
+    };
+    // Too small for the file itself: too large, which a larger budget then gets past.
+    assert_eq!(with(good.len() as u64 - 1), Some(FetchError::TooLarge));
+    assert!(good.len() < 1 << 20);
+    assert_eq!(with(1 << 20), None);
+    assert_eq!(std::fs::read(temp.entry()).unwrap(), good);
+    assert_eq!(temp.count(".rejected"), 0);
+}
