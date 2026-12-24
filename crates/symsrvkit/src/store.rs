@@ -308,6 +308,8 @@ pub struct Store {
     pins: Pins,
     sequence: AtomicU64,
     refused: Mutex<HashMap<PathBuf, SystemTime>>,
+    /// Until when, and for which budgets, a file is known to be too large.
+    oversize: Mutex<HashMap<PathBuf, (SystemTime, u64)>>,
 }
 
 impl Store {
@@ -332,6 +334,7 @@ impl Store {
             pins: Pins::default(),
             sequence: AtomicU64::new(0),
             refused: Mutex::default(),
+            oversize: Mutex::default(),
         })
     }
 
@@ -675,13 +678,48 @@ impl Store {
         refused.insert(entry, until);
     }
 
+    /// Whether `key` was found too large, less than [`Config::negative_ttl`] ago, for a lookup that could spend at
+    /// least `max_bytes`. Held in memory: a restart forgets it.
+    #[must_use]
+    pub fn too_large(&self, key: &SymbolKey, max_bytes: u64) -> bool {
+        let Ok(entry) = Self::entry_dir(key) else {
+            return false;
+        };
+        let now = self.clock.now();
+        lock(&self.oversize)
+            .get(&entry)
+            .is_some_and(|(until, budget)| *until > now && max_bytes <= *budget)
+    }
+
+    /// Records that `key` was too large for a lookup that could spend `max_bytes`.
+    pub fn record_too_large(&self, key: &SymbolKey, max_bytes: u64) {
+        let now = self.clock.now();
+        let (Ok(entry), Some(until)) = (
+            Self::entry_dir(key),
+            now.checked_add(self.config.negative_ttl),
+        ) else {
+            return;
+        };
+        let mut oversize = lock(&self.oversize);
+        oversize.retain(|_, (until, _)| *until > now);
+        if oversize.len() >= MAX_REFUSED {
+            oversize.clear();
+        }
+        let budget = oversize
+            .get(&entry)
+            .map_or(max_bytes, |(_, budget)| max_bytes.max(*budget));
+        oversize.insert(entry, (until, budget));
+    }
+
     /// Forgets the negative entry of `key`, its miss count and any refusal.
     ///
     /// # Errors
     ///
     /// [`StoreError::Path`] or [`StoreError::Io`].
     pub fn clear_negative(&self, key: &SymbolKey) -> Result<(), StoreError> {
-        lock(&self.refused).remove(&Self::entry_dir(key)?);
+        let entry = Self::entry_dir(key)?;
+        lock(&self.refused).remove(&entry);
+        lock(&self.oversize).remove(&entry);
         match fs::remove_file(self.inside(&Self::negative_path(key)?)?) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e.into()),
             _ => Ok(()),
@@ -765,6 +803,7 @@ impl Store {
         let files = self.negative_files()?;
         if !dry_run {
             lock(&self.refused).clear();
+            lock(&self.oversize).clear();
             for file in &files {
                 fs::remove_file(file)?;
             }
@@ -968,6 +1007,14 @@ impl Cache for Store {
 
     fn record_rejected(&self, key: &SymbolKey) {
         Store::record_rejected(self, key);
+    }
+
+    fn too_large(&self, key: &SymbolKey, max_bytes: u64) -> bool {
+        Store::too_large(self, key, max_bytes)
+    }
+
+    fn record_too_large(&self, key: &SymbolKey, max_bytes: u64) {
+        Store::record_too_large(self, key, max_bytes);
     }
 }
 

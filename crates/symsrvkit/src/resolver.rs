@@ -139,6 +139,10 @@ pub trait Cache {
     fn refused(&self, key: &SymbolKey) -> bool;
     /// Records that content offered for the key failed verification.
     fn record_rejected(&self, key: &SymbolKey);
+    /// Whether the file was recently found too large for a budget of at least `max_bytes`.
+    fn too_large(&self, key: &SymbolKey, max_bytes: u64) -> bool;
+    /// Records that the file was too large for a lookup that could spend `max_bytes`.
+    fn record_too_large(&self, key: &SymbolKey, max_bytes: u64);
 }
 
 /// What an upstream answered.
@@ -223,6 +227,22 @@ pub struct Answer {
     pub provenance: Provenance,
     /// Why an upstream that was asked did not deliver, when nothing was found.
     pub failure: Option<FetchError>,
+    /// Content bytes this lookup read from upstreams, those of refused and failed downloads included.
+    pub downloaded: u64,
+}
+
+/// A body whose bytes are counted as they are read.
+struct Metered<'a> {
+    body: &'a mut dyn Read,
+    count: &'a mut u64,
+}
+
+impl Read for Metered<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let n = self.body.read(buffer)?;
+        *self.count = self.count.saturating_add(n as u64);
+        Ok(n)
+    }
 }
 
 /// The only place that knows the lookup order.
@@ -293,6 +313,7 @@ impl Resolver {
             },
             found,
             failure: None,
+            downloaded: 0,
         }
     }
 
@@ -384,7 +405,7 @@ impl Resolver {
         })
     }
 
-    /// Expands a cabinet body and stores the one file in it under `key`.
+    /// Expands a cabinet body and stores the one file in it under `key`, decoding it as it is stored.
     fn store_compressed(
         &self,
         key: &SymbolKey,
@@ -393,19 +414,19 @@ impl Resolver {
         limits: &CompressedLimits,
     ) -> Result<Found, FetchError> {
         let cabinet = read_cabinet(body, limits)?;
-        let bytes = match expand(&cabinet, limits) {
-            Ok(bytes) => bytes,
-            Err(FetchError::Rejected) => {
+        let refused = |why| {
+            if why == FetchError::Rejected {
                 self.cache.record_rejected(key);
-                return Err(FetchError::Rejected);
             }
-            Err(why) => return Err(why),
+            why
         };
-        drop(cabinet);
-        self.stored(
-            key,
-            self.cache.store(key, &mut io::Cursor::new(bytes), upstream),
-        )
+        let mut expanded = expand(&cabinet, limits).map_err(refused)?;
+        let result = self.cache.store(key, &mut expanded, upstream);
+        // A cabinet that would not decode reaches the store as a failed read; the reason is the reader's.
+        match expanded.failure() {
+            Some(why) => Err(refused(why)),
+            None => self.stored(key, result),
+        }
     }
 
     /// The upstreams in order, writing through the cache. A miss is recorded only when every one of them said 404.
@@ -413,8 +434,14 @@ impl Resolver {
         if self.cache.refused(key) {
             return self.failed(FetchError::Rejected);
         }
+        if self.cache.too_large(key, budget.max_bytes) {
+            return self.failed(FetchError::TooLarge);
+        }
         let mut all_not_found = true;
         let mut failure = None;
+        // Whether something other than size stood in the way, so that asking again may go better.
+        let mut other_failure = false;
+        let mut downloaded = 0;
         let compressible = key.file.as_str().len() > 4
             && key
                 .file
@@ -428,14 +455,25 @@ impl Resolver {
             {
                 match upstream.fetch_compressed(key, budget) {
                     Fetch::Body(mut body) => {
-                        match self.store_compressed(key, &mut body, upstream.name(), limits) {
+                        // An expanded file is held to the byte budget, as a plain one is.
+                        let limits = CompressedLimits {
+                            max_expanded: limits.max_expanded.min(budget.max_bytes),
+                            ..*limits
+                        };
+                        let mut body = Metered {
+                            body: &mut body,
+                            count: &mut downloaded,
+                        };
+                        match self.store_compressed(key, &mut body, upstream.name(), &limits) {
                             Ok(found) => {
                                 let mut answer = self.answer(Source::Upstream, Some(found));
                                 answer.provenance.upstream = Some(upstream.name().to_owned());
+                                answer.downloaded = downloaded;
                                 return answer;
                             }
                             Err(why) => {
                                 all_not_found = false;
+                                other_failure |= why != FetchError::TooLarge;
                                 failure = Some(why);
                             }
                         }
@@ -447,14 +485,20 @@ impl Resolver {
             }
             match fetched {
                 Fetch::Body(mut body) => {
+                    let mut body = Metered {
+                        body: &mut body,
+                        count: &mut downloaded,
+                    };
                     match self.stored(key, self.cache.store(key, &mut body, upstream.name())) {
                         Ok(found) => {
                             let mut answer = self.answer(Source::Upstream, Some(found));
                             answer.provenance.upstream = Some(upstream.name().to_owned());
+                            answer.downloaded = downloaded;
                             return answer;
                         }
                         Err(why) => {
                             all_not_found = false;
+                            other_failure |= why != FetchError::TooLarge;
                             failure = Some(why);
                         }
                     }
@@ -462,6 +506,7 @@ impl Resolver {
                 Fetch::NotFound => {}
                 Fetch::Failed(why) => {
                     all_not_found = false;
+                    other_failure |= why != FetchError::TooLarge;
                     failure = Some(why);
                 }
                 Fetch::Skipped => all_not_found = false,
@@ -469,6 +514,10 @@ impl Resolver {
         }
         let mut answer = self.answer(Source::None, None);
         answer.failure = failure;
+        answer.downloaded = downloaded;
+        if failure == Some(FetchError::TooLarge) && !other_failure {
+            self.cache.record_too_large(key, budget.max_bytes);
+        }
         if all_not_found {
             answer.provenance.negative_until = self.cache.record_miss(key);
         }

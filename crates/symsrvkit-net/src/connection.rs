@@ -59,6 +59,14 @@ impl Cache for SharedCache {
     fn record_rejected(&self, key: &SymbolKey) {
         Cache::record_rejected(&*self.0, key);
     }
+
+    fn too_large(&self, key: &SymbolKey, max_bytes: u64) -> bool {
+        Cache::too_large(&*self.0, key, max_bytes)
+    }
+
+    fn record_too_large(&self, key: &SymbolKey, max_bytes: u64) {
+        Cache::record_too_large(&*self.0, key, max_bytes);
+    }
 }
 
 struct SharedIndex(Arc<LocalIndex>);
@@ -346,13 +354,10 @@ impl<'a> Waiting<'a> {
     /// already held.
     fn enter(shared: &'a Shared) -> Option<Self> {
         let most = (shared.config.max_connections / 2).max(1);
-        shared
-            .waiting
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
-                (n < most).then_some(n + 1)
-            })
-            .ok()
-            .map(|_| Self(shared))
+        let before = shared.waiting.fetch_add(1, Ordering::SeqCst);
+        let place = Self(shared);
+        // A place over the limit is given back as it is dropped.
+        (before < most).then_some(place)
     }
 }
 

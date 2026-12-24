@@ -109,6 +109,12 @@ impl Cache for FakeCache {
     }
 
     fn record_rejected(&self, _: &SymbolKey) {}
+
+    fn too_large(&self, _: &SymbolKey, _: u64) -> bool {
+        false
+    }
+
+    fn record_too_large(&self, _: &SymbolKey, _: u64) {}
 }
 
 struct FakeUpstream(Shared, usize, &'static str);

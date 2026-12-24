@@ -13,6 +13,8 @@ pub enum Kind {
     /// typeCompress 1, each block a fixed-Huffman stream of two zero literals and 127 matches of 258 bytes at distance
     /// one: 32 KiB of zeros from about 210 bytes.
     Bomb,
+    /// typeCompress LZX with a 2^15 window: one uncompressed LZX block over the whole folder.
+    Lzx,
 }
 
 fn le16(v: usize) -> [u8; 2] {
@@ -113,6 +115,25 @@ pub fn cabinet(kind: Kind, files: &[(&str, &[u8])], declared: Option<usize>) -> 
                 (p, chunk.len())
             }
             Kind::Bomb => (bomb_block(), 32 * 1024),
+            Kind::Lzx => {
+                let mut p = Vec::new();
+                if count == 0 {
+                    // No E8 translation (1 bit), block type 3 (3 bits), the size (24 bits), 4 bits of padding, all in
+                    // 16-bit words read from the top; then R0, R1 and R2.
+                    let header = 3 << 28 | stream.len() << 4;
+                    p.extend(le16(header >> 16));
+                    p.extend(le16(header & 0xFFFF));
+                    for _ in 0..3 {
+                        p.extend(le32(1));
+                    }
+                }
+                p.extend_from_slice(chunk);
+                // The pad byte that follows an uncompressed block of odd length.
+                if chunk.len() % 2 == 1 {
+                    p.push(0);
+                }
+                (p, chunk.len())
+            }
         };
         blocks.extend(le32(0)); // no checksum
         blocks.extend(le16(payload.len()));
@@ -140,6 +161,7 @@ pub fn cabinet(kind: Kind, files: &[(&str, &[u8])], declared: Option<usize>) -> 
     cab.extend(le16(match kind {
         Kind::Stored => 0,
         Kind::Mszip | Kind::Bomb => 1,
+        Kind::Lzx => 15 << 8 | 3,
     }));
     cab.extend(entries);
     cab.extend(blocks);

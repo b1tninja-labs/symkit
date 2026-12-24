@@ -830,6 +830,8 @@ impl Upstream for FakeUpstream {
         let content = pdb(1);
         match name.as_str() {
             "down.pdb" => Fetch::Failed(FetchError::Failed),
+            // A PDB of another age: downloaded in full, then refused.
+            "bad.pdb" => Fetch::Body(Box::new(Cursor::new(pdb(2)))),
             "busy.pdb" => Fetch::Failed(FetchError::RateLimited(Duration::from_secs(9))),
             n if n.starts_with("no") => Fetch::NotFound,
             _ if content.len() as u64 > budget.max_bytes => Fetch::Failed(FetchError::TooLarge),
@@ -945,4 +947,24 @@ fn row_mcp_tools_fetch() {
 #[ignore = "row `mcp.http` not built: see ROADMAP.md"]
 fn row_mcp_http() {
     panic!("row not built: mcp.http; implement it and remove #[ignore]");
+}
+
+/// What was downloaded and then refused is spent all the same.
+#[test]
+fn row_mcp_tools_fetch_budget_counts_refused_downloads() {
+    let dir = Dir::new();
+    let fake = Arc::new(FakeUpstream::default());
+    let size = pdb(1).len() as u64;
+    let mut config = dir.config();
+    config.upstream = Some(fake.clone());
+    // Room for one file of this size in a call, and not for two.
+    config.fetch_max_bytes = 2 * size - 1;
+    let replies = session(
+        config,
+        &[tool("fetch_symbols", &items(&["bad.pdb", "a.pdb"]))],
+    );
+    let fetched = ok(&replies[0]);
+    assert_eq!(string(fetched, "results.0.error.code"), "E_INTEGRITY");
+    assert_eq!(string(fetched, "results.1.error.code"), "E_TOO_LARGE");
+    assert_eq!(num(fetched, "budget.bytes"), size);
 }

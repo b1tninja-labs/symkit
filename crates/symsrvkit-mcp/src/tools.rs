@@ -208,6 +208,14 @@ impl Cache for Offline {
         self.0.record_rejected(key);
     }
 
+    fn too_large(&self, key: &SymbolKey, max_bytes: u64) -> bool {
+        self.0.too_large(key, max_bytes)
+    }
+
+    fn record_too_large(&self, key: &SymbolKey, max_bytes: u64) {
+        self.0.record_too_large(key, max_bytes);
+    }
+
     fn clear_negative(&self, key: &SymbolKey) {
         Cache::clear_negative(&*self.0, key);
     }
@@ -270,11 +278,15 @@ fn resolve_spending(
         });
     }
     let answer = resolver.resolve(key, refresh);
-    if let (Some(spend), Source::Upstream, Some(found)) =
-        (spend, answer.provenance.source, &answer.found)
-    {
-        spend.bytes_left = spend.bytes_left.saturating_sub(found.size);
-        spend.fetched = spend.fetched.saturating_add(found.size);
+    if let Some(spend) = spend {
+        // What was read from the upstream is spent whether or not it was kept; an expanded file costs its own size.
+        let stored = match (answer.provenance.source, &answer.found) {
+            (Source::Upstream, Some(found)) => found.size,
+            _ => 0,
+        };
+        let cost = answer.downloaded.max(stored);
+        spend.bytes_left = spend.bytes_left.saturating_sub(cost);
+        spend.fetched = spend.fetched.saturating_add(cost);
     }
     if answer.found.is_some() {
         server.hits += 1;

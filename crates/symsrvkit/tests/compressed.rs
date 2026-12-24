@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use common::cab::{Kind, cabinet, pdb};
 use pdbkit::key::{FileName, SymbolKey};
@@ -60,6 +60,14 @@ impl Cache for Shared {
 
     fn record_rejected(&self, key: &SymbolKey) {
         Cache::record_rejected(&*self.0, key);
+    }
+
+    fn too_large(&self, key: &SymbolKey, max_bytes: u64) -> bool {
+        Cache::too_large(&*self.0, key, max_bytes)
+    }
+
+    fn record_too_large(&self, key: &SymbolKey, max_bytes: u64) {
+        Cache::record_too_large(&*self.0, key, max_bytes);
     }
 }
 
@@ -339,4 +347,125 @@ fn row_resolve_compressed_hostile_cabinets_are_refused() {
         ..compressed(Kind::Mszip, &good)
     };
     refused(&Temp::new(), &cut, all, FetchError::Failed);
+}
+
+/// A cache that only counts what it is handed before the content ends or fails.
+struct Counting(Arc<AtomicU64>);
+
+impl Cache for Counting {
+    fn find(&self, _: &SymbolKey) -> Option<Found> {
+        None
+    }
+
+    fn store(&self, _: &SymbolKey, content: &mut dyn Read, _: &str) -> Result<Found, StoreError> {
+        let mut buffer = [0; 4096];
+        loop {
+            match content.read(&mut buffer)? {
+                0 => return Err(StoreError::Path),
+                n => self.0.fetch_add(n as u64, Ordering::Relaxed),
+            };
+        }
+    }
+
+    fn negative_until(&self, _: &SymbolKey) -> Option<SystemTime> {
+        None
+    }
+
+    fn record_miss(&self, _: &SymbolKey) -> Option<SystemTime> {
+        None
+    }
+
+    fn clear_negative(&self, _: &SymbolKey) {}
+
+    fn refused(&self, _: &SymbolKey) -> bool {
+        false
+    }
+
+    fn record_rejected(&self, _: &SymbolKey) {}
+
+    fn too_large(&self, _: &SymbolKey, _: u64) -> bool {
+        false
+    }
+
+    fn record_too_large(&self, _: &SymbolKey, _: u64) {}
+}
+
+/// The expanded file is never held whole: the cache is handed each block as it is decoded.
+#[test]
+fn row_resolve_compressed_is_expanded_as_it_is_stored() {
+    let data = vec![7; 3 * 32 * 1024];
+    let mut bytes = cabinet(Kind::Mszip, &[("a.pdb", &data)], None);
+    // Break the signature of the last block: its payload is `CK`, five bytes of stored header and 32 KiB.
+    let last = bytes.len() - (2 + 5 + 32 * 1024);
+    assert_eq!(&bytes[last..last + 2], b"CK");
+    bytes[last] = b'X';
+    let has = Has {
+        compressed: Some(bytes),
+        ..Has::default()
+    };
+    let handed = Arc::new(AtomicU64::new(0));
+    let resolver = Resolver::new(
+        Vec::new(),
+        Box::new(Counting(Arc::clone(&handed))),
+        vec![Box::new(Fake(Rc::default(), has))],
+        Box::new(SystemClock),
+    )
+    .with_compressed(ALL.unwrap());
+    let answer = resolver.resolve(&key(), false);
+    assert_eq!(answer.failure, Some(FetchError::Rejected));
+    assert_eq!(handed.load(Ordering::Relaxed), 2 * 32 * 1024);
+}
+
+#[test]
+fn row_resolve_compressed_lzx() {
+    let good = pdb(GUID);
+    let temp = Temp::new();
+    let (answer, _) = resolve(&temp, &compressed(Kind::Lzx, &good), ALL);
+    assert_eq!(answer.failure, None);
+    assert_eq!(std::fs::read(temp.entry()).unwrap(), good);
+}
+
+/// What was refused for its size is not downloaded again for a lookup that may spend no more on it.
+#[test]
+fn row_resolve_oversize_refusals_are_remembered() {
+    let good = pdb(GUID);
+    let small = CompressedLimits {
+        max_compressed: 1000,
+        max_expanded: 1 << 20,
+    };
+    let big = compressed(Kind::Stored, &good);
+    let temp = Temp::new();
+    refused(&temp, &big, small, FetchError::TooLarge);
+    let (again, asked) = resolve(&temp, &big, Some(small));
+    assert_eq!(
+        (again.failure, asked.len()),
+        (Some(FetchError::TooLarge), 0)
+    );
+}
+
+/// An expanded file is held to the byte budget, and a refusal under one budget does not bind a larger one.
+#[test]
+fn row_resolve_budget_bounds_the_expanded_file() {
+    let good = pdb(GUID);
+    let has = compressed(Kind::Mszip, &good);
+    let temp = Temp::new();
+    let with = |max_bytes: u64| {
+        let log = Rc::default();
+        let answer = Resolver::new(
+            Vec::new(),
+            temp.store(),
+            vec![Box::new(Fake(Rc::clone(&log), has.clone()))],
+            Box::new(SystemClock),
+        )
+        .with_compressed(ALL.unwrap())
+        .with_budget(Budget::new(Duration::from_secs(60), max_bytes))
+        .resolve(&key(), false);
+        let asked = log.borrow().len();
+        (answer.failure, asked)
+    };
+    let short = good.len() as u64 - 1;
+    assert_eq!(with(short), (Some(FetchError::TooLarge), 2));
+    assert_eq!(with(short), (Some(FetchError::TooLarge), 0));
+    assert_eq!(with(short - 1), (Some(FetchError::TooLarge), 0));
+    assert_eq!(with(short + 1), (None, 2));
 }
