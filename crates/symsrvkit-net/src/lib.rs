@@ -18,12 +18,12 @@ pub mod trust;
 pub mod upstream;
 
 use std::fmt;
-use std::io::{self, Write as _};
+use std::io::{self, Read as _, Write as _};
 use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use symsrvkit::binding::PdbKeyReader;
 use symsrvkit::flight::Flights;
@@ -37,6 +37,11 @@ pub const DEFAULT_PORT: u16 = 8053;
 const BUSY: &[u8] =
     b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 const MAX_ACCEPT_ERRORS: u32 = 100;
+/// Refused connections read out at once; a further one is closed without it.
+const MAX_LINGERING: usize = 16;
+/// The time and the bytes a refused connection is given to send what it was sending.
+const LINGER_TIME: Duration = Duration::from_secs(1);
+const LINGER_BYTES: usize = 64 * 1024;
 
 /// A read-only directory of PDBs to serve.
 #[derive(Debug, Clone)]
@@ -64,8 +69,9 @@ pub struct Config {
     pub store: symsrvkit::store::Config,
     /// Local indexes, consulted in this order before the cache.
     pub indexes: Vec<IndexConfig>,
-    /// Connections served at once; one more is answered `503` and closed. Only half of them may wait for the upstream
-    /// at once: a further request for a file not held here is answered `503` with `Retry-After`.
+    /// Connections served at once; one more is answered `503`, and what it sends is read for up to a second before it is
+    /// closed. Only half of them may wait for the upstream at once: a further request for a file not held here is
+    /// answered `503` with `Retry-After`.
     pub max_connections: usize,
     /// Requests answered on one connection before it is closed.
     pub max_requests: u32,
@@ -156,6 +162,8 @@ struct Shared {
     open: AtomicUsize,
     /// Connections waiting for the upstream.
     waiting: AtomicUsize,
+    /// Refused connections still being read out.
+    lingering: AtomicUsize,
 }
 
 /// Counts one open connection until dropped.
@@ -232,6 +240,7 @@ impl Server {
             flights: Arc::default(),
             open: AtomicUsize::new(0),
             waiting: AtomicUsize::new(0),
+            lingering: AtomicUsize::new(0),
             config,
         });
         Ok(Self {
@@ -279,6 +288,7 @@ impl Server {
             let _ = stream.set_write_timeout(Some(Duration::from_millis(100)));
             let _ = stream.write_all(BUSY);
             let _ = stream.shutdown(Shutdown::Write);
+            linger(&self.shared, stream);
             return;
         }
         // Without a thread the stream and the slot are dropped, which closes the one and frees the other.
@@ -288,5 +298,50 @@ impl Server {
                 // A failed connection concerns only its client.
                 let _ = connection::run(&slot.0, stream);
             });
+    }
+}
+
+/// One refused connection's place among those being read out.
+struct Lingering(Arc<Shared>);
+
+impl Drop for Lingering {
+    fn drop(&mut self) {
+        self.0.lingering.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Reads out a refused connection on a thread of its own before it is closed: closing with bytes unread, or before they
+/// arrive, resets the connection, and the client can lose the `503` it has not yet read.
+fn linger(shared: &Arc<Shared>, stream: TcpStream) {
+    let before = shared.lingering.fetch_add(1, Ordering::SeqCst);
+    let place = Lingering(Arc::clone(shared));
+    if before >= MAX_LINGERING {
+        return;
+    }
+    // Without a thread the stream is closed as it is.
+    let _ = std::thread::Builder::new()
+        .name("symsrvkit-refused".to_owned())
+        .spawn(move || {
+            let _place = place;
+            read_out(stream);
+        });
+}
+
+/// Until the client closes, or the time or the bytes are used up.
+fn read_out(mut stream: TcpStream) {
+    let until = Instant::now() + LINGER_TIME;
+    let mut buffer = [0; 4096];
+    let mut total = 0;
+    while total <= LINGER_BYTES {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() || stream.set_read_timeout(Some(left)).is_err() {
+            return;
+        }
+        match stream.read(&mut buffer) {
+            Ok(0) => return,
+            Ok(n) => total += n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => return,
+        }
     }
 }

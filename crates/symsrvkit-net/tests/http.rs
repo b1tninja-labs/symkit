@@ -348,6 +348,32 @@ fn connections_over_the_cap_are_refused() {
     }
 }
 
+/// A refused client's request may arrive after the `503` was written. Closing without reading it resets the
+/// connection, and on Windows the client then loses the answer it had not yet read.
+#[test]
+fn a_refused_client_that_sends_late_still_reads_the_503() {
+    let temp = Temp::new();
+    let mut config = temp.config();
+    config.max_connections = 1;
+    let address = start(config);
+    let _held = connect(address);
+    let mut late = connect(address);
+    std::thread::sleep(Duration::from_millis(200));
+    let text = format!(
+        "GET /missing HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n",
+        address.port()
+    );
+    late.write_all(text.as_bytes()).unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    let mut answer = Vec::new();
+    let read = late.read_to_end(&mut answer);
+    assert!(
+        answer.starts_with(b"HTTP/1.1 503 "),
+        "{read:?}: {:?}",
+        String::from_utf8_lossy(&answer)
+    );
+}
+
 /// The HTTP surface's half of `sec.loopback-rebind`; the MCP surface has its own.
 #[test]
 fn row_sec_loopback_rebind() {
