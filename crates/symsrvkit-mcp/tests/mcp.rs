@@ -808,6 +808,45 @@ fn fetch_tools_answer_from_local_and_cache_only() {
     assert!(!dir.0.join("cache").join(".negative").exists());
 }
 
+/// An image that declares a debug directory nothing can be read in is `E_NOT_A_PE` (`docs/mcp.md`, `pe_debug_info`),
+/// not an image that names no PDB.
+#[test]
+fn unreadable_debug_directory_is_not_a_pe() {
+    // The debug data directory of `image`: its address at `RVA`, its size four bytes on.
+    const RVA: usize = 0x80 + 24 + 160;
+    let dir = Dir::new();
+    let mut unmapped = image(1, b"a.pdb");
+    put32(&mut unmapped, RVA, 0x9000);
+    let mut short = image(1, b"a.pdb");
+    put32(&mut short, RVA + 4, 8);
+    let mut undeclared = image(1, b"a.pdb");
+    put32(&mut undeclared, RVA, 0);
+    put32(&mut undeclared, RVA + 4, 0);
+    let mut requests = Vec::new();
+    for bad in [&unmapped, &short] {
+        requests.push(upload("pe_debug_info", "binary", bad));
+        requests.push(upload("find_pdb_for_binary", "binary", bad));
+        requests.push(tool(
+            "fetch_symbols",
+            &format!("{{\"binaries\":[{{\"data_base64\":\"{}\"}}]}}", base64(bad)),
+        ));
+    }
+    requests.push(upload("pe_debug_info", "binary", &undeclared));
+    requests.push(upload("find_pdb_for_binary", "binary", &undeclared));
+    let replies = session(dir.config(), &requests);
+    for three in replies[..6].chunks(3) {
+        assert_eq!(code(&three[0]), "E_NOT_A_PE");
+        assert_eq!(code(&three[1]), "E_NOT_A_PE");
+        let fetched = ok(&three[2]);
+        assert_eq!(string(fetched, "errors.0.error.code"), "E_NOT_A_PE");
+        assert_eq!(at(fetched, "results").as_array().unwrap().len(), 0);
+    }
+    // With no directory declared the image is readable and simply names no PDB.
+    assert!(matches!(at(ok(&replies[6]), "codeview"), Value::Null));
+    assert_eq!(code(&replies[7]), "E_NOT_FOUND");
+    assert!(!dir.0.join("cache").join(".negative").exists());
+}
+
 /// Stands for the operator's upstream. `no*.pdb` is a 404, `down.pdb` fails, `busy.pdb` is rate limited and every
 /// other name is a PDB of age 1, refused when it is over what the call has left.
 #[derive(Debug, Default)]

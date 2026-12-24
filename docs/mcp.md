@@ -155,6 +155,12 @@ Parses a PE image's debug directory and returns the CodeView binding and the sym
 returned as `pdb_name` for display only and is never used to open anything (it routinely contains the build machine's
 paths).
 
+`E_NOT_A_PE` is the answer for every image the reader refuses, not only for bytes that are no PE at all: a debug
+directory the headers give a non-zero size but that cannot be read (its address maps to no file bytes, or the size is
+under one entry) is refused, as is inconsistent debug data. Such an image is not reported as naming no PDB, which is
+`E_NOT_FOUND` from `find_pdb_for_binary`. The same code is returned by `find_pdb_for_binary` and, per item in
+`errors`, by `fetch_symbols`.
+
 ### `pdb_info` (read-only, offline)
 
 ```json
