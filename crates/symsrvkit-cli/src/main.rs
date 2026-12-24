@@ -12,7 +12,8 @@ use symsrvkit_net::upstream::{Settings, SymbolServer};
 const USAGE: &str = "usage:
   symsrvkit serve --cache DIR [--index NAME=DIR]... [--bind 127.0.0.1:8053] [UPSTREAM]
   symsrvkit mcp   --cache DIR [--index NAME=DIR]... [--allow-read DIR]... [--read-only-mcp] [UPSTREAM]
-  UPSTREAM is --upstream msdl [--ca-bundle FILE] [--redirect-host HOST]..., off unless given; loopback only.
+  UPSTREAM is --upstream msdl [--ca-bundle FILE] [--redirect-host HOST]... [--timing], off unless given; loopback only.
+  --timing writes one line for each upstream fetch to standard error: file name, id and durations.
   Using it accepts the Microsoft Public Symbol Server license terms (docs/protocol.md section 7).";
 
 /// Used when `--ca-bundle` is not given and the file exists.
@@ -47,6 +48,7 @@ struct Options {
     upstream: Option<String>,
     ca_bundle: Option<PathBuf>,
     redirect_hosts: Vec<String>,
+    timing: bool,
 }
 
 fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
@@ -72,13 +74,14 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
             }
             "--ca-bundle" => options.ca_bundle = Some(value()?.into()),
             "--redirect-host" => options.redirect_hosts.push(value()?),
+            "--timing" => options.timing = true,
             _ => return Err(format!("unknown option {flag}")),
         }
     }
     if options.upstream.is_none()
-        && (options.ca_bundle.is_some() || !options.redirect_hosts.is_empty())
+        && (options.ca_bundle.is_some() || !options.redirect_hosts.is_empty() || options.timing)
     {
-        return Err("--ca-bundle and --redirect-host need --upstream".to_owned());
+        return Err("--ca-bundle, --redirect-host and --timing need --upstream".to_owned());
     }
     Ok(options)
 }
@@ -100,6 +103,9 @@ fn upstream(options: &Options) -> Result<Option<Settings>, String> {
     settings
         .redirect_hosts
         .extend(options.redirect_hosts.iter().cloned());
+    if options.timing {
+        settings.timing_log = Some(|line| eprintln!("symsrvkit: timing {line}"));
+    }
     Ok(Some(settings))
 }
 
@@ -192,6 +198,7 @@ mod tests {
             "--upstream https://example.org",
             "--ca-bundle x",
             "--redirect-host example.org",
+            "--timing",
         ] {
             assert!(parse(args(refused)).is_err(), "{refused}");
         }

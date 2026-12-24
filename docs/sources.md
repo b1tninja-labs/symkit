@@ -167,3 +167,24 @@ test repeats them.
 - Not tried: the GUI (File, Load PDB File...), and any module other than `vmwp`.
 
 The script that worked is in [architecture.md](architecture.md) section 9.
+
+## Measured: slow first fetches were the local DNS client (2026-12-23)
+
+`serve --upstream msdl --timing` (release, and a debug build for two files) and `curl` 8.19.0 on the same machine, each
+on a PDB neither had asked for before. Sixteen requests for files, redirects included.
+
+| Fetch | Total | of which name resolution |
+|---|---|---|
+| proxy, `mspatcha.pdb` | 11.8 s | 11.1 s for the first host |
+| proxy, `netutils.pdb` | 11.7 s | 11.1 s for the first host |
+| proxy (debug), `samlib.pdb` | 11.9 s | 11.1 s for the first host |
+| `curl`, `wimgapi.pdb` | 11.6 s | 11.2 s |
+| `curl`, `dbghelp.pdb` | 22.9 s | 22.1 s: both hosts |
+| `curl`, `mpr.pdb` | 11.6 s | 11.1 s |
+| proxy, `credui.pdb` | 1.7 s | 0.1 s; 1.1 s was the response head |
+| proxy (debug), `tbs.pdb` | 0.6 s | 0.1 s |
+
+Apart from resolution, every hop's connection took under 10 ms and its TLS handshake under 180 ms. The resolvers of the
+wired adapter did not answer a direct query within 7 s; those of the VPN adapter, up at the time, answered in under
+100 ms. A name the operating system had not cached (`example.org` too) then sometimes took 11 s. The delay was in the
+machine's DNS client, not in this proxy and not in the server.

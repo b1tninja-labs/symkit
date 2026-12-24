@@ -1,6 +1,7 @@
 //! An upstream symbol server over `https`: what is asked, where a redirect may lead, and the limits
 //! (`docs/architecture.md` sections 5 and 7). The file is not verified here; the store does that as it writes it.
 
+use std::fmt::Write as _;
 use std::io::{self, Read};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -10,7 +11,7 @@ use pdbkit::key::SymbolKey;
 use symsrvkit::net::{Clock, HttpsUrl, Reach, RedirectPolicy, TokenBucket, UrlError};
 use symsrvkit::resolver::{Budget, Fetch, FetchError, Upstream};
 
-use crate::client::{Client, HttpError, Reply};
+use crate::client::{Client, HttpError, Reply, Timing};
 use crate::trust::Anchors;
 
 /// The Microsoft public symbol server (`msdocs:microsoft-public-symbols`).
@@ -48,6 +49,9 @@ pub struct Settings {
     pub max_in_flight: u32,
     /// How long the circuit stays open after three failures in a row.
     pub cool_off: Duration,
+    /// Given one line for each fetch when it ends: the file name, the id and how long each step took. No host, address
+    /// or URL is in it. `None`, the default, logs nothing.
+    pub timing_log: Option<fn(&str)>,
 }
 
 impl Settings {
@@ -70,6 +74,7 @@ impl Settings {
             period: Duration::from_secs(2),
             max_in_flight: 4,
             cool_off: Duration::from_secs(60),
+            timing_log: None,
         }
     }
 }
@@ -155,9 +160,68 @@ impl Drop for Permit {
     }
 }
 
+/// The line of one fetch for [`Settings::timing_log`], written when this is dropped.
+struct Trace {
+    sink: fn(&str),
+    /// The requested file name and the id, and nothing of where it was asked for.
+    line: String,
+    started: Instant,
+    /// When the content began to be read.
+    body: Option<Instant>,
+}
+
+impl Trace {
+    fn new(sink: fn(&str), key: &SymbolKey, compressed: bool) -> Self {
+        let mut name = key.file.as_str().to_owned();
+        if compressed {
+            name.pop();
+            name.push('_');
+        }
+        Self {
+            sink,
+            line: format!("{name}/{}:", key.id.as_str()),
+            started: Instant::now(),
+            body: None,
+        }
+    }
+
+    fn hop(&mut self, timing: Timing) {
+        let after = if self.line.ends_with(':') { "" } else { ";" };
+        // Writing to a `String` cannot fail.
+        let _ = write!(
+            self.line,
+            "{after} dns {} ms, connect {} ms, tls {} ms, head {} ms",
+            timing.resolve.as_millis(),
+            timing.connect.as_millis(),
+            timing.tls.as_millis(),
+            timing.head.as_millis()
+        );
+    }
+}
+
+impl Drop for Trace {
+    fn drop(&mut self) {
+        // A hop that failed has no steps; its time is in the total.
+        let after = if self.line.ends_with(':') { "" } else { ";" };
+        if let Some(body) = self.body {
+            let _ = write!(self.line, "{after} body {} ms,", body.elapsed().as_millis());
+        } else {
+            self.line.push_str(after);
+        }
+        let _ = write!(
+            self.line,
+            " total {} ms",
+            self.started.elapsed().as_millis()
+        );
+        (self.sink)(&self.line);
+    }
+}
+
 struct Body {
     reply: Reply,
     permit: Permit,
+    /// Dropped with the content, once it has been read and stored.
+    _trace: Option<Trace>,
 }
 
 impl Read for Body {
@@ -203,6 +267,7 @@ pub struct SymbolServer {
     max_bytes: u64,
     limits: Arc<Limits>,
     requests: AtomicU64,
+    timing_log: Option<fn(&str)>,
 }
 
 /// One path segment, everything but the unreserved characters percent-encoded (RFC 3986 section 2.3).
@@ -268,6 +333,7 @@ impl SymbolServer {
                 cool_off: settings.cool_off,
             }),
             requests: AtomicU64::new(0),
+            timing_log: settings.timing_log,
         })
     }
 
@@ -303,6 +369,7 @@ impl SymbolServer {
         key: &SymbolKey,
         compressed: bool,
         budget: &Budget,
+        mut trace: Option<&mut Trace>,
     ) -> Result<Option<Reply>, FetchError> {
         let cap = self.max_bytes.min(budget.max_bytes);
         let mut url = self.url(key, compressed).map_err(|_| FetchError::Failed)?;
@@ -324,6 +391,9 @@ impl SymbolServer {
                         FetchError::Failed
                     }
                 })?;
+            if let Some(trace) = &mut trace {
+                trace.hop(reply.timing);
+            }
             match reply.status {
                 200 => return Ok(Some(reply)),
                 404 => return Ok(None),
@@ -362,8 +432,20 @@ impl SymbolServer {
             Ok(permit) => permit,
             Err(why) => return Fetch::Failed(why),
         };
-        match self.get(key, compressed, budget) {
-            Ok(Some(reply)) => Fetch::Body(Box::new(Body { reply, permit })),
+        let mut trace = self
+            .timing_log
+            .map(|sink| Trace::new(sink, key, compressed));
+        match self.get(key, compressed, budget, trace.as_mut()) {
+            Ok(Some(reply)) => {
+                if let Some(trace) = &mut trace {
+                    trace.body = Some(Instant::now());
+                }
+                Fetch::Body(Box::new(Body {
+                    reply,
+                    permit,
+                    _trace: trace,
+                }))
+            }
             Ok(None) => {
                 self.limits.succeeded();
                 Fetch::NotFound

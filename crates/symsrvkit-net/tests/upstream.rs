@@ -816,6 +816,45 @@ fn row_up_slow_upstream_leaves_cached_files_served() {
     assert_eq!(statuses, [200, 200, 503, 503]);
 }
 
+static TIMINGS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// One line for a fetch, with the steps of every hop, and nothing but the file name, the id and durations.
+#[test]
+fn row_up_timing_log() {
+    let storage = Fake::start(|_| Answer::ok(b"stored").after(Duration::from_millis(300)));
+    let to = format!("https://localhost:{}/blob?sig=secret", storage.port);
+    let front = Fake::start(move |_| redirect(&to));
+    let mut logged = settings(&front);
+    logged.redirect_hosts = vec![format!("localhost:{}", storage.port)];
+    logged.timing_log = Some(|line| TIMINGS.lock().unwrap().push(line.to_owned()));
+    let upstream = SymbolServer::new(logged).unwrap();
+    assert_eq!(fetch(&upstream, "timed.pdb"), Ok(Some(b"stored".to_vec())));
+
+    let lines = TIMINGS.lock().unwrap().clone();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let line = &lines[0];
+    let rest = line
+        .strip_prefix(&format!("timed.pdb/{}: ", id()))
+        .unwrap_or_else(|| panic!("{line}"));
+    let steps: Vec<(&str, u128)> = rest
+        .split([';', ','])
+        .map(|step| {
+            let (name, time) = step.trim().split_once(' ').unwrap();
+            (name, time.strip_suffix(" ms").unwrap().parse().unwrap())
+        })
+        .collect();
+    let names: Vec<&str> = steps.iter().map(|s| s.0).collect();
+    assert_eq!(
+        names,
+        [
+            "dns", "connect", "tls", "head", "dns", "connect", "tls", "head", "body", "total"
+        ]
+    );
+    // The storage host waited before its head, and the total covers it.
+    assert!(steps[7].1 >= 250, "{line}");
+    assert!(steps[9].1 >= steps[7].1, "{line}");
+}
+
 /// A request that takes nothing from the upstream needs no place to wait for it: while every place is taken it is
 /// still answered as it would be otherwise, and only a request that has to ask is told to come back.
 #[test]

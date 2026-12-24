@@ -27,6 +27,7 @@ supplying a URL. The Microsoft upstream is off unless
     cargo run -p symsrvkit-cli -- mcp --cache <dir> --allow-read <dir>
     # fetch missing PDBs from Microsoft; accepts its symbol server license terms (docs/protocol.md section 7)
     cargo run -p symsrvkit-cli -- serve --cache <dir> --upstream msdl [--ca-bundle <pem file>]
+    # add --timing for one line per upstream fetch on standard error: file name, id, time of each step
 
 ## Develop
 

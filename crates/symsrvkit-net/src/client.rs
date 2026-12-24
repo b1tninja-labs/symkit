@@ -66,6 +66,19 @@ fn drive(error: &DriveError) -> HttpError {
     }
 }
 
+/// How long each step before the content took.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Timing {
+    /// Resolving the name.
+    pub resolve: Duration,
+    /// The TCP connection, addresses that did not accept included.
+    pub connect: Duration,
+    /// The TLS handshake and the check of the certificate.
+    pub tls: Duration,
+    /// From sending the request to the end of the response head.
+    pub head: Duration,
+}
+
 /// What every request of one upstream shares.
 #[derive(Debug, Clone)]
 pub struct Client {
@@ -140,6 +153,8 @@ enum Framing {
 pub struct Reply {
     /// The status code.
     pub status: u16,
+    /// How long it took to get here.
+    pub timing: Timing,
     head: Response,
     tls: Tls,
     framing: Framing,
@@ -242,8 +257,16 @@ fn parser_error(error: ClientError) -> HttpError {
 }
 
 impl Client {
-    fn connect(&self, url: &HttpsUrl, deadline: Instant) -> Result<Tls, HttpError> {
+    fn connect(
+        &self,
+        url: &HttpsUrl,
+        deadline: Instant,
+        timing: &mut Timing,
+    ) -> Result<Tls, HttpError> {
+        let started = Instant::now();
         let addresses = resolve(&url.host, url.port, deadline)?;
+        timing.resolve = started.elapsed();
+        let started = Instant::now();
         let ips: Vec<IpAddr> = addresses.iter().map(SocketAddr::ip).collect();
         check_resolved(&ips, self.reach).map_err(|e| match e {
             AddressError::None => HttpError::Resolve,
@@ -258,6 +281,8 @@ impl Client {
             }
         }
         let stream = stream.ok_or(HttpError::Connect)?;
+        timing.connect = started.elapsed();
+        let started = Instant::now();
         let (name, server_name) = match &url.host {
             Host::Name(name) => (Name::Dns(name.clone()), name.clone()),
             Host::Ip(ip) => (Name::Ip(*ip), ip.to_string()),
@@ -273,6 +298,7 @@ impl Client {
             .map_err(|_| HttpError::Transport)?;
         let done = driver.handshake(left(deadline)?);
         let verdict = driver.engine().authenticator().and_then(|a| a.verdict);
+        timing.tls = started.elapsed();
         match (done, verdict) {
             (_, Some(Err(why))) => Err(HttpError::Distrust(why)),
             (Err(e), _) => Err(drive(&e)),
@@ -330,7 +356,9 @@ impl Client {
             connection.advance_transmit(pending);
         }
 
-        let mut tls = self.connect(url, deadline)?;
+        let mut timing = Timing::default();
+        let mut tls = self.connect(url, deadline, &mut timing)?;
+        let started = Instant::now();
         tls.0.send(&request).map_err(|e| drive(&e))?;
         let (head, raw) = 'head: loop {
             let data = tls.recv(deadline)?.ok_or(HttpError::Response)?;
@@ -358,8 +386,10 @@ impl Client {
         } else {
             Framing::Close
         };
+        timing.head = started.elapsed();
         Ok(Reply {
             status: head.status,
+            timing,
             head,
             tls,
             framing,
