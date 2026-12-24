@@ -937,7 +937,7 @@ fn client_config(server: &Server, args: &Value) -> Result<Value, Fail> {
             ],
         ),
         "ghidra" => (
-            "In the PDB symbol server settings, add store_root as a directory. The cache is one-tier.",
+            "In the PDB symbol server settings, add store_root as a directory. The cache is one-tier. On a case-sensitive file system, run `symsrvkit serve --cache <store_root>` and add !http://127.0.0.1:8053 instead: the server ignores case.",
             &[
                 ids,
                 "that Ghidra reading this directory finds every file: its 12.0.4 source asks for the recorded name and a lower-case age, while the cache lower-cases the name folder and upper-cases the age, so a case-sensitive file system can miss one (docs/sources.md); not tried",

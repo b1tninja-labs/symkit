@@ -984,3 +984,17 @@ fn row_mcp_tools_client_config_is_current() {
     let ghidra = text(at(ok(&replies[1]), "unconfirmed"));
     assert!(!ghidra.contains("no Ghidra source was read"), "{ghidra}");
 }
+
+/// Ghidra asks for the recorded name case and a lower-case age, which a case-sensitive file system may not match; the
+/// HTTP server ignores case, so the advice offers it.
+#[test]
+fn row_mcp_tools_client_config_offers_ghidra_the_server_where_case_matters() {
+    let dir = Dir::new();
+    let replies = session(
+        dir.config(),
+        &[tool("client_config", "{\"client\":\"ghidra\"}")],
+    );
+    let advice = string(ok(&replies[0]), "text");
+    assert!(advice.contains("case-sensitive"), "{advice}");
+    assert!(advice.contains("!http://127.0.0.1:8053"), "{advice}");
+}

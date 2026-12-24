@@ -105,6 +105,12 @@ requested>`. Over HTTP the server ignores case, so this does not matter. Ghidra 
 name as the program records it and a lower-case age, so on a case-sensitive file system it can miss a PDB whose name has
 an upper-case letter, or whose age holds a hex digit `A` to `F`. Not tried on a case-sensitive system.
 
+The layout is deliberately left as it is (decided 2026-12-23). Lower-casing the name folder is what lets the server
+ignore case with one lookup. No single folder name suits Ghidra, which asks for whatever case each program records.
+Lower-casing only the age would move existing entries on a case-sensitive system, needing a fallback lookup, and would
+not help with the name. Second copies or links under Ghidra's spelling would escape eviction and `fsck`. On a
+case-sensitive system, point Ghidra at the HTTP server instead; `client_config` says so.
+
 ## 7. Terms of use
 
 Read on 2026-12-20 from `msdocs:microsoft-symbol-server-license-terms` ("Microsoft Public Symbol Server - License Terms",
