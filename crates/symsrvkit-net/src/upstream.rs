@@ -391,6 +391,10 @@ impl Upstream for SymbolServer {
         self.fetch_one(key, true, budget)
     }
 
+    fn asks(&self, key: &SymbolKey) -> bool {
+        wanted(key)
+    }
+
     fn requests(&self) -> u64 {
         self.requests.load(Ordering::Relaxed)
     }

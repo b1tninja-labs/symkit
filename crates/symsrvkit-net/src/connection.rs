@@ -376,11 +376,16 @@ fn find(shared: &Shared, key: &SymbolKey) -> Answer {
     {
         return held;
     }
+    // What takes no request needs no place to wait for one.
+    let asking = resolver(shared, true);
+    if let Some(answer) = asking.answer_without_request(key) {
+        return answer;
+    }
     let Some(_waiting) = Waiting::enter(shared) else {
         held.failure = Some(FetchError::RateLimited(Duration::from_secs(1)));
         return held;
     };
-    resolver(shared, true).resolve(key, false)
+    asking.resolve(key, false)
 }
 
 /// A resolver over the shared parts, with the upstream only when `ask` is set.

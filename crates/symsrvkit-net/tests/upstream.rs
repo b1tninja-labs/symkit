@@ -815,3 +815,48 @@ fn row_up_slow_upstream_leaves_cached_files_served() {
     // Half of the connections may wait for the upstream; the rest are told to come back.
     assert_eq!(statuses, [200, 200, 503, 503]);
 }
+
+/// A request that takes nothing from the upstream needs no place to wait for it: while every place is taken it is
+/// still answered as it would be otherwise, and only a request that has to ask is told to come back.
+#[test]
+fn row_up_slow_upstream_leaves_unasked_answers() {
+    let fake = Fake::start(|request| {
+        if request.contains("/other.pdb/") {
+            Answer::ok(b"not a PDB")
+        } else if request.contains("/big.pdb/") {
+            Answer::ok(&[0; 8192])
+        } else {
+            Answer::ok(b"slow").after(Duration::from_secs(6))
+        }
+    });
+    let temp = Temp::new();
+    let mut config = Config::new(&temp.0);
+    config.bind.set_port(0);
+    let mut small = settings(&fake);
+    small.max_bytes = 4096;
+    config.upstream = Some(small);
+    config.fetch_timeout = PATIENCE;
+    config.max_connections = 4;
+    let server = Server::bind(config).unwrap();
+    let address = server.local_addr();
+    std::thread::spawn(move || server.serve());
+    // Remembered from here on: one refused and one too large.
+    assert_eq!(ask(address, "GET", "other.pdb").0, 502);
+    assert_eq!(ask(address, "GET", "big.pdb").0, 502);
+
+    let slow: Vec<_> = ["b.pdb", "c.pdb"]
+        .into_iter()
+        .map(|name| std::thread::spawn(move || ask(address, "GET", name).0))
+        .collect();
+    while fake.hits() < 4 {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(ask(address, "GET", "d.pdb").0, 503, "both places are taken");
+    assert_eq!(ask(address, "GET", "image.dll").0, 404);
+    assert_eq!(ask(address, "GET", "other.pdb").0, 502);
+    assert_eq!(ask(address, "GET", "big.pdb").0, 502);
+    assert_eq!(fake.hits(), 4, "none of them sent a request");
+    for waiting in slow {
+        waiting.join().unwrap();
+    }
+}

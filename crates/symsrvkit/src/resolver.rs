@@ -168,6 +168,11 @@ pub trait Upstream {
     fn fetch_compressed(&self, _key: &SymbolKey, _budget: &Budget) -> Fetch {
         Fetch::Skipped
     }
+    /// Whether a fetch of `key` could send a request. `false` when [`Upstream::fetch`] would answer
+    /// [`Fetch::Skipped`]; the default is `true`.
+    fn asks(&self, _key: &SymbolKey) -> bool {
+        true
+    }
     /// Requests sent so far, redirects included.
     fn requests(&self) -> u64 {
         0
@@ -190,6 +195,10 @@ impl<T: Upstream + ?Sized> Upstream for Arc<T> {
 
     fn fetch_compressed(&self, key: &SymbolKey, budget: &Budget) -> Fetch {
         (**self).fetch_compressed(key, budget)
+    }
+
+    fn asks(&self, key: &SymbolKey) -> bool {
+        (**self).asks(key)
     }
 
     fn requests(&self) -> u64 {
@@ -379,6 +388,22 @@ impl Resolver {
                 });
                 answer
             }
+        }
+    }
+
+    /// The answer about a key held nowhere here when giving it takes no request: its content was refused or too large
+    /// before, or no upstream is asked for such a file. `None` when an upstream has to be asked.
+    #[must_use]
+    pub fn answer_without_request(&self, key: &SymbolKey) -> Option<Answer> {
+        let max_bytes = self.budget.map_or(u64::MAX, |b| b.max_bytes);
+        if self.cache.refused(key) {
+            Some(self.failed(FetchError::Rejected))
+        } else if self.cache.too_large(key, max_bytes) {
+            Some(self.failed(FetchError::TooLarge))
+        } else if !self.upstreams.is_empty() && !self.upstreams.iter().any(|u| u.asks(key)) {
+            Some(self.answer(Source::None, None))
+        } else {
+            None
         }
     }
 
