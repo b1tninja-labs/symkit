@@ -1,6 +1,6 @@
 # Sources
 
-What was read, through what, and when. "Held" means `primarysource` serves it. Today's date for every row is 2026-12-20.
+What was read, through what, and when. "Held" means `primarysource` serves it. The date of a row is 2026-12-20 unless it says otherwise.
 
 | Document | What symsrvkit takes from it | Held where |
 |---|---|---|
@@ -12,7 +12,10 @@ What was read, through what, and when. "Held" means `primarysource` serves it. T
 | PDB / MSF pages from `microsoft/pdb-rs` (commit 2081a0dd, 2026-08-24, **non-authoritative**) | MSF header and magic, PDBI binding key, DBI age | `primarysource` `msdocs:pdb-msf`, `pdb-pdbi_stream`, `pdb-dbi_stream`. The MSF page warns its worked example disagrees with its structure. |
 | Microsoft Cabinet Format (1997, `bb417343`), `[MS-MCI]` MSZIP, LZX | the `_` compressed symbol files | **Not held**; read by the sibling `cabread`, which records it in `cabread/docs/sources.md`. No `[MS-CAB]` exists as a current document (openspecs search 2026-12-20). |
 | `msdocs:symbol-storage-format`, `symbol-store-folder-tree` (updated_at 2025-07-18), `symbol-path`, `microsoft-public-symbols` (2025-11-07), `http-symbol-stores` (2025-07-18), `microsoft-symbol-server-license-terms` (2024-03-18) | store layout, `file.ptr`, `refs.ptr`, two-tier `index2.txt`, `000Admin`, srv syntax, the msdl URL, TLS 1.2+, the license terms | `primarysource` `msdocs`, imported by the `ps-symbols` session; read 2026-12-20 (the first four and the terms page in full) |
-| `symstore-transactions`, `symstore-command-line-options` (`/compress`), `other-symbol-stores`, `using-a-symbol-server`, `advanced-symsrv-use`, `configuring-the-registry` (SymProxy) | `000admin` files, compression switch, SymProxy | in `msdocs` per a review; **not re-read** here |
+| `symstore-transactions`, `symstore-command-line-options` (`/compress`), `configuring-the-registry` (SymProxy), `advanced-symsrv-use` | `000admin` files, compression switch, the `.pd_` request forms | `primarysource` `msdocs`; read 2026-12-23 (of the command-line page, only its Parameters section) |
+| `symbol-storage-format`, `symbol-store-folder-tree`, `microsoft-symbol-server-license-terms`, read again | `file.ptr`, `refs.ptr`, the tiers, section 1 of the terms | `primarysource` `msdocs`; read 2026-12-23 |
+| `file-system-references-and-symbol-files` | nothing: it is about 8.3 short file names inside symbol files, not about `file.ptr` or `refs.ptr` (those are `symbol-storage-format`) | `primarysource` `msdocs`; read 2026-12-23 |
+| `other-symbol-stores`, `using-a-symbol-server` | nothing yet | in `msdocs`; **not re-read** |
 | Model Context Protocol specification | JSON-RPC methods, stdio framing, tool annotations, structured output | **Not held, not read.** `docs/mcp.md` rests on memory for these. |
 | Ghidra documentation (symbol server directory, PDB loader) | the layout Ghidra expects | **Read 2026-12-21 from the installed Ghidra 12.0.4 source** (section below). |
 | ECMA-335 portable PDB | managed PDBs | not read; out of the first release |
@@ -24,8 +27,9 @@ table above). Still true when run: no `[MS-CAB]` in `openspecs`; no RSDS record 
 string was not found by the review either. No MCP specification or Ghidra page was found; the `ps-symbols` session is
 importing them and the status is unknown here.
 
-**Still to close** (M0): the MCP specification, Ghidra's help, the PDB id text form and the `_` naming, `pingme.txt`, the
-public server's redirect and user-agent behaviour, and measurements against the owner's `symcache` (not read).
+**Still to close** (M0): the MCP specification, Ghidra's help, the PDB id text form in a Microsoft source, the parts of
+the `_` naming rule that `protocol.md` row 11 leaves open, `pingme.txt` in Microsoft's tools, the public server's redirect
+and user-agent behaviour, and measurements against the owner's `symcache` (not read).
 ## Measurements that would also close rows
 
 The owner's other agent is populating `D:\temp\claude\s\783438191693\scratchpad\symcache` in a two-tier layout. Its
@@ -96,7 +100,17 @@ confirmed.
   A server that answers `HEAD` with 405 or 404 is not found by Ghidra.
 - [C] A local store (the Storage Directory) treats `000admin` (lowercase) and `pingme.txt` as the marks of an initialised
   directory, `index2.txt` as level 2, and guesses level 1 or 2 from `*.pdb` subdirectories when they are missing
-  (`LocalSymbolStore`). Ghidra writes the three files itself when it creates a store. `000admin` content is not read.
+  (`LocalSymbolStore`). Ghidra writes `pingme.txt` and `000admin` when it creates a store, and `index2.txt` too for level
+  2. `000admin` content is not read.
+- [C] Neither `pingme.txt` nor `000admin` is required (read again 2026-12-23): a local store is valid if its directory
+  exists, and without both markers the level is guessed; a directory where no `.pdb` subdirectory is recognised is
+  treated as flat (level 0). Over HTTP a 200 to `HEAD /` is enough without `pingme.txt`.
+- [C] Case (2026-12-23): the GUID is upper-cased and the age is lower-case hex (`SymbolFileInfo.getUniqueDirName`); at
+  level 2 the two-letter folder is lower-cased and the file name is not (`AbstractSymbolServer.getFileDir`), so a
+  case-sensitive store can miss a file.
+- [U] Ghidra's help is reported by another session to differ from this code (a `ghidrahelp` collection, tag
+  `Ghidra_12.2_build`, merged in `primarysource` but not served by the server running on 2026-12-23). The help was not
+  read here, and the code read is 12.0.4, not 12.2.
 - [C] `.ptr` is not mentioned anywhere under `pdb/symbolserver`: a `file.ptr` is not followed.
 - [C] Well-known list shipped: `https://msdl.microsoft.com/download/symbols/` plus two others (`.pdburl` file).
 - [U] Redirect handling (`ghidra.net.HttpClients`, in the Framework jar, not read) and proxy settings.

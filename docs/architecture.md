@@ -79,8 +79,8 @@ C/
   .negative/             # one small file per negative entry (key, expiry); see below
 ```
 
-Two-tier (a first directory of the first two characters of the name, as Ghidra's symbol-server directories and
-`index2.txt` imply, **[U]**) is a layout option decided by `own.ghidra-layout`; the code keeps path construction in one
+Two-tier (a first directory of the first two letters of the file name, marked by `index2.txt`, `protocol.md` row 15) is a
+layout option decided by `own.ghidra-layout`; the code keeps path construction in one
 function so that a change of layout is a change of one function and a migration command.
 
 There is no database. Negative entries are one small file each under `.negative/` (expiry in the content, the file's
@@ -170,17 +170,19 @@ first-party subset reader or replaced by flags only (`own.config`). Sketch:
 
 The `msdl` upstream is **off** unless `--upstream msdl` is passed, and only flags configure it (`--ca-bundle`,
 `--redirect-host`); no TOML file is read yet. Built 2026-12-21 and different from sections 4 and 5: there is no
-free-space check, eviction sweeper or worker pool (a thread per connection, up to a cap), only PDBs are fetched and no
-`_` variant is expanded, and certificate revocation is not checked. The owner's existing cache
+free-space check, eviction sweeper or worker pool (a thread per connection, up to a cap), only PDBs are fetched (a
+`name.pd_` cabinet is asked for after a 404 and expanded, `ROADMAP.md` `resolve.compressed`), and certificate revocation
+is not checked. The owner's existing cache
 (`D:\temp\claude\s\783438191693\scratchpad\symcache`, filled by another agent) is not configured by default and is never
 written to; pointing a local index at it is a read-only operation.
 
 ## 9. First run against Ghidra (owner steps, from `docs/sources.md`, Ghidra 12.0.4)
 
-1. Start `symsrvkit serve` on loopback; it must answer `HEAD` as well as `GET`, and return 200 for `/pingme.txt`.
+1. Start `symsrvkit serve` on loopback; it must answer `HEAD` as well as `GET`, and return 200 for `/` or `/pingme.txt`.
 2. In Ghidra open a program, File, Load PDB File..., Config. Set the Symbol Storage Directory to an empty local folder.
 3. Add the server `!http://127.0.0.1:<port>` (the `!` marks it trusted; otherwise it is skipped), then Load.
-4. From the source read, expect `HEAD /pingme.txt`, `HEAD /index2.txt` (404 is right), then `HEAD` and `GET` of
+4. From the source read, expect `HEAD /` (`HEAD /pingme.txt` only if that fails), `HEAD /index2.txt` (404 is right),
+   then `HEAD` and `GET` of
    `/<name>.pdb/<GUID><age>/<name>.pdb`, with user agent `Ghidra_HttpSymbolServer_client`. These requests have not been
    observed: symsrvkit writes no request log (ROADMAP `cli.request-log`).
 

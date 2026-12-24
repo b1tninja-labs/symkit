@@ -13,9 +13,10 @@ Researched 2026-12-20. Every statement carries one of three tags, and nothing un
 symbol-store page in `primarysource` and tagged the layout **[U]**. A review later that day found that `msdocs` now serves
 `symbol-storage-format`, `symbol-store-folder-tree`, `http-symbol-stores`, `symbol-path`, `microsoft-public-symbols`,
 `microsoft-symbol-server-license-terms` and others (imported by the `ps-symbols` session; each was re-read on 2026-12-20
-for the rows promoted below). Rows marked **[C]** with `msdocs:symbol-*` refs come from those pages. What is still
-**[U]**: the id text for a PDB (GUID order and case), the `_` compressed-file naming, `pingme.txt`, the redirect and
-user-agent behaviour of the public server, RSDS layout, and portable PDBs. `openspecs` holds no `[MS-CAB]`.
+for the rows promoted below). Rows marked **[C]** with `msdocs:` refs come from those pages. Rows 11, 12 and 15 were
+checked again on 2026-12-23. What is still **[U]**: the rest of the `_` naming rule and what a `_` file holds (rows 11
+and 12), `pingme.txt` in Microsoft's tools, the redirect and user-agent behaviour of the public server, RSDS layout, and
+portable PDBs. The PDB id text is measured (rows 6 and 7), not read. `openspecs` holds no `[MS-CAB]`.
 
 ## 1. Request layout
 
@@ -45,11 +46,11 @@ on the store (a Windows file system is case-insensitive; Linux is not). The cano
 
 | # | Statement | Tag |
 |---|---|---|
-| 11 | A store may hold `file.pd_`, `file.dl_`, `file.ex_`, `file.sy_` (the last character of the extension replaced by `_`) instead of the file; a client asks for the real name first and the `_` name second. | [U] |
-| 12 | The `_` file is a Microsoft Cabinet containing the one original file. | [U] |
+| 11 | A store may hold a compressed file under a name ending in `_` (`foo.pd_`, `widget.dl_`) instead of the file, over HTTP and over UNC, in one tier or two. A client asks for the real name first, then the `_` name, then `file.ptr`. That the `_` replaces the last character of the extension, and the `.ex_` and `.sy_` forms, are not stated by Microsoft in what was read. | [C] the names, `msdocs:configuring-the-registry§symbol-server-proxy-key` (`UriFilter`, `UriTiers`); [M] the order, `cdb` 2026-12-22 (`sources.md`); [C] the last-character rule in Ghidra 12.0.4's code only; otherwise [U] |
+| 12 | SymStore `/compress [CAB\|ZIP]` stores a compressed version of each copied file, CAB when no type is named. That this is what a `_` file is, and that it holds exactly the one original file, is not stated by that page. | [C] `msdocs:symstore-command-line-options§parameters`; the link to the `_` name [U] |
 | 13 | The cabinet container is the 1997 "Microsoft Cabinet Format" chapter; there is no current `[MS-CAB]` document, and the `[MS-OXPROTLP]` listing calls it archived. MSZIP is `[MS-MCI]`. The workspace reader is `cabread` (`members`, `member`, `MAX_MEMBER_SIZE`), which cites those pages itself. | [C] `openspecs` search 2026-12-20 finds `[MS-OXPROTLP]` and `[MS-MERX]` mentions only; `cabread/docs/sources.md` |
 | 14 | `file.ptr` is a text file in the version folder holding the path of the real file (the example is a UNC path); with no file of the name present, the debugger looks for the file at that path. `refs.ptr` lists the transactions that added the entry and is used only by SymStore, never by the debugger. | [C] `msdocs:symbol-storage-format` |
-| 15 | `index2.txt` in the store root marks a two-tier layout: the first two letters of the file name are an intermediate folder (`nt/ntdll.dll/...`); the file's content is of no importance. A folder `000Admin` in the root is required by `convertstore.exe` for locking. `server.txt` and `history.txt` in `000Admin` and `pingme.txt` at the root are not confirmed by what was read. | [C] `msdocs:symbol-store-folder-tree`; `msdocs:symstore-transactions` lists the `000admin` files (not re-read here); `pingme.txt` [U] |
+| 15 | `index2.txt` in the store root marks a two-tier layout: the first two letters of the file name are an intermediate folder (`nt/ntdll.dll/...`); the file's content is of no importance. A folder `000Admin` in the root is required by `convertstore.exe` for locking. SymStore creates `000admin` with the store and keeps in it one file per transaction, `server.txt` and `history.txt`. `pingme.txt` at the root is not confirmed by any Microsoft page read. | [C] `msdocs:symbol-store-folder-tree`, `msdocs:symstore-transactions`; `pingme.txt` [U] |
 
 **symsrvkit policy:** a `.ptr` is never followed. It is read, validated as text of at most 1 KiB, and either mapped to a
 store-relative path under an allow-list or refused. Following a pointer to a UNC path or a URL is an SSRF and a
@@ -97,7 +98,12 @@ reader (page map, stream directory, stream 1) with bounds checks on every count,
 | Client | Configuration | Tag |
 |---|---|---|
 | WinDbg and the Windows debuggers | `_NT_SYMBOL_PATH` = `srv*<local cache>*http://127.0.0.1:<port>`; symsrvkit must answer as a plain HTTP symbol store (rows 1, 3, 11). | [W] syntax; [U] that a loopback `http` URL is accepted without TLS |
-| Ghidra | an HTTP server URL marked trusted with a `!` prefix (`!http://127.0.0.1:<port>`) in Ghidra's symbol search path, or a local download directory in the one-tier `<name>/<id>/<name>` layout. Ghidra probes `HEAD /` or `HEAD /pingme.txt` (200 needed), then uses `HEAD` and `GET`; `000admin` is never read. | [C] Ghidra 12.0.4 source, `docs/sources.md`; redirect handling [U] |
+| Ghidra | an HTTP server URL marked trusted with a `!` prefix (`!http://127.0.0.1:<port>`) in Ghidra's symbol search path, or a local download directory in the one-tier `<name>/<id>/<name>` layout. Ghidra probes `HEAD /`, then `HEAD /pingme.txt` if that fails (one 200 is enough), then uses `HEAD` and `GET`. Neither `pingme.txt` nor `000admin` is required. `<id>` is the GUID in upper case then the age in lower-case hex; a two-tier folder is lower-cased and `<name>` is not. | [C] Ghidra 12.0.4 source, `docs/sources.md`; redirect handling [U] |
+
+**The cache read as a Ghidra directory.** symsrvkit writes `<name lower-cased>/<ID upper-cased>/<name as first
+requested>`. Over HTTP the server ignores case, so this does not matter. Ghidra reading the directory itself asks for the
+name as the program records it and a lower-case age, so on a case-sensitive file system it can miss a PDB whose name has
+an upper-case letter, or whose age holds a hex digit `A` to `F`. Not tried on a case-sensitive system.
 
 ## 7. Terms of use
 
@@ -120,9 +126,12 @@ last updated June 2022 in the text, `updated_at` 2024-03-18) and `msdocs:microso
 **Owner's answer, 2026-12-21 (`own.terms`): yes,** proxy `https://msdl.microsoft.com/download/symbols` for their own
 local use on loopback.
 
-**Consequences recorded for the design** (the owner decides): a loopback or internal cache for one's own debugging fits the
-wording of section 1; a cache or mirror served to others, published, or offered as a service does not. symsrvkit therefore
-binds loopback by default, has no public-mirror mode, and leaves the msdl upstream off unless the operator passes
-`--upstream msdl`; a server with an upstream refuses a non-loopback bind.
+**Consequences recorded for the design** (the owner decides): section 1 expressly allows deployment inside the user's
+internal corporate network for performance, security or functional debugging and testing, so a cache kept for that fits
+its wording. Anything beyond section 1 needs Microsoft's authorisation, and section 5 bars sharing or publishing the items
+or offering them to others as a stand-alone service. symsrvkit is narrower than section 1: it binds loopback by default,
+has no public-mirror mode, and leaves the msdl upstream off unless the operator passes `--upstream msdl`; a server with
+an upstream refuses a non-loopback bind, so it does not serve an internal network with Microsoft's files. That is
+symsrvkit's choice (the owner's answer above covers their own local use), not a limit the terms state.
 The terms do not say whether reverse-engineering analysis of Microsoft binaries (the `hvworker` work) is "debugging and
 testing of your software as used with Microsoft software"; that question is the owner's, not this file's.

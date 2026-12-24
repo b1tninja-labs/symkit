@@ -40,7 +40,8 @@ The `ps-symbols` session reports (unverified here; the MCP server must be restar
 step) a new `msdocs` family `symstore` (36 pages), a new `mcpspec` collection (revisions 2025-03-26, 2025-06-18, 2025-11-25,
 2026-07-28) and a new `ghidrahelp` collection (tag `Ghidra_12.2_build`). Refs it gave: `ghidrahelp:LoadPDB§1.1` (PDB
 directory form GUID plus age, `pingme.txt` and `000admin`, compressed `*.pd_`; this describes Ghidra, not a Microsoft
-specification), `msdocs:symstore-transactions`, `msdocs:symstore-command-line-options` (`/compress [CAB|ZIP]`),
+specification; the 12.0.4 code requires neither `pingme.txt` nor `000admin`, `sources.md`), `msdocs:symstore-transactions`,
+`msdocs:symstore-command-line-options` (`/compress [CAB|ZIP]`),
 `msdocs:configuring-the-registry` (`widget.dl_|file.ptr`), `mcpspec:2025-06-18/basic/transports`, `.../basic/lifecycle`,
 `.../server/tools`. **To do (M0 row):** read these myself and promote or strike the remaining `[U]` rows of
 `docs/protocol.md`; the MCP revision to target stays `own.mcp-rev`.

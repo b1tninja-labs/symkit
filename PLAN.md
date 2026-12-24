@@ -48,7 +48,7 @@ Each milestone is accepted by its rows turning `[ok]` with a named test, per [RO
 
 | File | Content |
 |---|---|
-| [docs/protocol.md](docs/protocol.md) | the symbol-store protocol with a confidence tag on every statement; terms of use (unread) |
+| [docs/protocol.md](docs/protocol.md) | the symbol-store protocol with a confidence tag on every statement; terms of use (read 2026-12-20, section 7) |
 | [docs/mcp.md](docs/mcp.md) | tool, resource and prompt design with JSON schemas |
 | [docs/architecture.md](docs/architecture.md) | layers, lookup order, on-disk layout, concurrency, cache policy, threat model |
 | [docs/sources.md](docs/sources.md) | what was read, where, and what was not found |
