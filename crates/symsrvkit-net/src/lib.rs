@@ -64,7 +64,8 @@ pub struct Config {
     pub store: symsrvkit::store::Config,
     /// Local indexes, consulted in this order before the cache.
     pub indexes: Vec<IndexConfig>,
-    /// Connections served at once; one more is answered `503` and closed.
+    /// Connections served at once; one more is answered `503` and closed. Only half of them may wait for the upstream
+    /// at once: a further request for a file not held here is answered `503` with `Retry-After`.
     pub max_connections: usize,
     /// Requests answered on one connection before it is closed.
     pub max_requests: u32,
@@ -153,6 +154,8 @@ struct Shared {
     upstream: Option<Arc<dyn SharedUpstream>>,
     flights: Arc<Flights>,
     open: AtomicUsize,
+    /// Connections waiting for the upstream.
+    waiting: AtomicUsize,
 }
 
 /// Counts one open connection until dropped.
@@ -228,6 +231,7 @@ impl Server {
             upstream,
             flights: Arc::default(),
             open: AtomicUsize::new(0),
+            waiting: AtomicUsize::new(0),
             config,
         });
         Ok(Self {

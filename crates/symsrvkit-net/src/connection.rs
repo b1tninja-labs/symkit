@@ -3,6 +3,7 @@
 use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
 use std::net::{Shutdown, TcpStream};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use httpkit::conn::{
@@ -14,7 +15,7 @@ use pdbkit::key::{FileName, SymbolId, SymbolKey};
 use symsrvkit::expand::CompressedLimits;
 use symsrvkit::net::RequestError;
 use symsrvkit::resolver::{
-    Answer, Budget, Cache, Content, FetchError, Found, Index, Resolver, Upstream,
+    Answer, Budget, Cache, Content, FetchError, Found, Index, Resolver, Source, Upstream,
 };
 use symsrvkit::store::{LocalIndex, Store, StoreError, SystemClock};
 
@@ -337,7 +338,48 @@ fn key_of(path: &str) -> Option<SymbolKey> {
     })
 }
 
+/// One connection's place among those waiting for the upstream.
+struct Waiting<'a>(&'a Shared);
+
+impl<'a> Waiting<'a> {
+    /// Half of the connections, and at least one, may wait at once, so that a slow upstream leaves the rest for what is
+    /// already held.
+    fn enter(shared: &'a Shared) -> Option<Self> {
+        let most = (shared.config.max_connections / 2).max(1);
+        shared
+            .waiting
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+                (n < most).then_some(n + 1)
+            })
+            .ok()
+            .map(|_| Self(shared))
+    }
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        self.0.waiting.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// What is held here, and only then the upstream, if a place to wait for it is free.
 fn find(shared: &Shared, key: &SymbolKey) -> Answer {
+    let mut held = resolver(shared, false).resolve(key, false);
+    if held.found.is_some()
+        || held.provenance.source == Source::NegativeCache
+        || shared.upstream.is_none()
+    {
+        return held;
+    }
+    let Some(_waiting) = Waiting::enter(shared) else {
+        held.failure = Some(FetchError::RateLimited(Duration::from_secs(1)));
+        return held;
+    };
+    resolver(shared, true).resolve(key, false)
+}
+
+/// A resolver over the shared parts, with the upstream only when `ask` is set.
+fn resolver(shared: &Shared, ask: bool) -> Resolver {
     let indexes = shared
         .indexes
         .iter()
@@ -347,13 +389,13 @@ fn find(shared: &Shared, key: &SymbolKey) -> Answer {
     let upstreams = shared
         .upstream
         .iter()
+        .filter(|_| ask)
         .map(|u| Box::new(Arc::clone(u)) as Box<dyn Upstream>)
         .collect();
     Resolver::new(indexes, cache, upstreams, Box::new(SystemClock))
         .with_flights(Arc::clone(&shared.flights))
         .with_budget(Budget::new(shared.config.fetch_timeout, u64::MAX))
         .with_compressed(CompressedLimits::default())
-        .resolve(key, false)
 }
 
 /// The answer when there is no file. A failure is not a 404, which a client may remember.

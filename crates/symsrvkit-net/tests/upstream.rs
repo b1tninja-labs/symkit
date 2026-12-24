@@ -782,3 +782,36 @@ fn row_sec_loopback_rebind_no_cors_requests_from_other_sites() {
     assert_eq!(ask(server, "GET", "a.pdb").0, 200);
     assert_eq!(status("cross-site"), 403, "a cached file is refused too");
 }
+
+/// Requests waiting on a slow upstream do not take every connection: what is cached is still served.
+#[test]
+fn row_up_slow_upstream_leaves_cached_files_served() {
+    let fake = Fake::start(|request| {
+        let delay = if request.contains("/a.pdb/") { 0 } else { 6 };
+        Answer::ok(&pdb(GUID)).after(Duration::from_secs(delay))
+    });
+    let temp = Temp::new();
+    let mut config = Config::new(&temp.0);
+    config.bind.set_port(0);
+    config.upstream = Some(settings(&fake));
+    config.fetch_timeout = PATIENCE;
+    config.max_connections = 4;
+    let server = Server::bind(config).unwrap();
+    let address = server.local_addr();
+    std::thread::spawn(move || server.serve());
+    assert_eq!(ask(address, "GET", "a.pdb").0, 200);
+
+    // As many requests for files the upstream is slow to give as there are connections.
+    let slow: Vec<_> = ["b.pdb", "c.pdb", "d.pdb", "e.pdb"]
+        .into_iter()
+        .map(|name| std::thread::spawn(move || ask(address, "GET", name).0))
+        .collect();
+    std::thread::sleep(Duration::from_secs(2));
+    let start = Instant::now();
+    assert_eq!(ask(address, "GET", "a.pdb").0, 200);
+    assert!(start.elapsed() < Duration::from_secs(3));
+    let mut statuses: Vec<u16> = slow.into_iter().map(|t| t.join().unwrap()).collect();
+    statuses.sort_unstable();
+    // Half of the connections may wait for the upstream; the rest are told to come back.
+    assert_eq!(statuses, [200, 200, 503, 503]);
+}
