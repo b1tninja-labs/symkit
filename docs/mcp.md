@@ -138,16 +138,17 @@ Parses a PE image's debug directory and returns the CodeView binding and the sym
 { "name": "pe_debug_info",
   "description": "Read a PE image's headers and debug directory: PDB name, GUID, age, TimeDateStamp, SizeOfImage and the two symbol-server ids.",
   "inputSchema": { "type": "object", "additionalProperties": false, "required": ["binary"], "properties": { "binary": { "$ref": "#/$defs/binaryRef" } } },
-  "outputSchema": { "type": "object", "required": ["pe_id", "machine", "debug_entries"],
+  "outputSchema": { "type": "object", "required": ["pe_id", "machine", "debug_directory_unreadable", "debug_entries"],
     "properties": {
       "machine": { "type": "string" },
       "pe_id": { "$ref": "#/$defs/symbolId" },
       "time_date_stamp": { "type": "integer" }, "size_of_image": { "type": "integer" },
-      "reproducible": { "type": "boolean", "description": "A debug entry of type 16 is present; the stamp is a hash, not a time." },
+      "debug_directory_unreadable": { "type": "boolean", "description": "The headers declare a debug directory that cannot be read; reproducible, codeview and debug_entries are then null and unknown, not absent." },
+      "reproducible": { "type": ["boolean", "null"], "description": "A debug entry of type 16 is present; the stamp is a hash, not a time." },
       "codeview": { "type": ["object", "null"],
         "properties": { "format": {"const": "RSDS"}, "pdb_name": {"type": "string", "maxLength": 260}, "pdb_file": {"$ref": "#/$defs/fileName"},
                         "guid": {"type": "string"}, "age": {"type": "integer"}, "pdb_id": {"$ref": "#/$defs/symbolId"} } },
-      "debug_entries": { "type": "array", "items": { "type": "object", "properties": { "type": {"type": "integer"}, "size": {"type": "integer"} } } },
+      "debug_entries": { "type": ["array", "null"], "items": { "type": "object", "properties": { "type": {"type": "integer"}, "size": {"type": "integer"} } } },
       "warnings": { "type": "array", "maxItems": 32, "items": {"type": "string", "maxLength": 200} } } } }
 ```
 
@@ -155,11 +156,16 @@ Parses a PE image's debug directory and returns the CodeView binding and the sym
 returned as `pdb_name` for display only and is never used to open anything (it routinely contains the build machine's
 paths).
 
-`E_NOT_A_PE` is the answer for every image the reader refuses, not only for bytes that are no PE at all: a debug
-directory the headers give a non-zero size but that cannot be read (its address maps to no file bytes, or the size is
-under one entry) is refused, as is inconsistent debug data. Such an image is not reported as naming no PDB, which is
-`E_NOT_FOUND` from `find_pdb_for_binary`. The same code is returned by `find_pdb_for_binary` and, per item in
-`errors`, by `fetch_symbols`.
+A debug directory the headers give a non-zero size but that cannot be read does not refuse the image: its size is under
+one 28-byte entry, its address is in no section, or its range runs past a section's file-backed data (which covers a
+range running off the end of the file). `pe_debug_info` then returns the headers and `pe_id` with
+`debug_directory_unreadable` true, a warning, and `reproducible`, `codeview` and `debug_entries` null: they are unknown.
+`find_pdb_for_binary`, and `fetch_symbols` per item in `errors`, answer `E_NOT_FOUND` saying the debug data is
+unreadable, not that the image names no PDB.
+
+`E_NOT_A_PE` is the answer for every image the reader refuses, not only for bytes that are no PE at all: a file that ends
+inside a section, inconsistent debug data, or more debug entries than the cap. The same code is returned by
+`find_pdb_for_binary` and `fetch_symbols`.
 
 ### `pdb_info` (read-only, offline)
 

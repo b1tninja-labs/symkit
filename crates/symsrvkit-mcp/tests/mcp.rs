@@ -808,10 +808,10 @@ fn fetch_tools_answer_from_local_and_cache_only() {
     assert!(!dir.0.join("cache").join(".negative").exists());
 }
 
-/// An image that declares a debug directory nothing can be read in is `E_NOT_A_PE` (`docs/mcp.md`, `pe_debug_info`),
-/// not an image that names no PDB.
+/// An image that declares a debug directory nothing can be read in keeps its headers and `pe_id`, flagged, and is not
+/// reported as naming no PDB (`docs/mcp.md`, `pe_debug_info`). A directory over the entry cap is still `E_NOT_A_PE`.
 #[test]
-fn unreadable_debug_directory_is_not_a_pe() {
+fn unreadable_debug_directory_is_flagged() {
     // The debug data directory of `image`: its address at `RVA`, its size four bytes on.
     const RVA: usize = 0x80 + 24 + 160;
     let dir = Dir::new();
@@ -822,6 +822,8 @@ fn unreadable_debug_directory_is_not_a_pe() {
     let mut undeclared = image(1, b"a.pdb");
     put32(&mut undeclared, RVA, 0);
     put32(&mut undeclared, RVA + 4, 0);
+    let mut over = image(1, b"a.pdb");
+    put32(&mut over, RVA + 4, 28 * 65);
     let mut requests = Vec::new();
     for bad in [&unmapped, &short] {
         requests.push(upload("pe_debug_info", "binary", bad));
@@ -833,17 +835,35 @@ fn unreadable_debug_directory_is_not_a_pe() {
     }
     requests.push(upload("pe_debug_info", "binary", &undeclared));
     requests.push(upload("find_pdb_for_binary", "binary", &undeclared));
+    requests.push(upload("pe_debug_info", "binary", &over));
     let replies = session(dir.config(), &requests);
+    let unknown = "debug data unreadable: the PDB the image names is unknown";
+    let whole = ok(&replies[6]);
+    assert_eq!(
+        at(whole, "debug_directory_unreadable").as_bool(),
+        Some(false)
+    );
     for three in replies[..6].chunks(3) {
-        assert_eq!(code(&three[0]), "E_NOT_A_PE");
-        assert_eq!(code(&three[1]), "E_NOT_A_PE");
+        let info = ok(&three[0]);
+        assert_eq!(string(info, "pe_id"), string(whole, "pe_id"));
+        assert_eq!(string(info, "machine"), string(whole, "machine"));
+        assert_eq!(at(info, "debug_directory_unreadable").as_bool(), Some(true));
+        for name in ["reproducible", "codeview", "debug_entries"] {
+            assert!(matches!(at(info, name), Value::Null), "{name}");
+        }
+        assert!(string(info, "warnings.0").starts_with("debug data unreadable"));
+        assert_eq!(code(&three[1]), "E_NOT_FOUND");
+        assert!(text(at(&three[1], "result")).contains(unknown));
         let fetched = ok(&three[2]);
-        assert_eq!(string(fetched, "errors.0.error.code"), "E_NOT_A_PE");
+        assert_eq!(string(fetched, "errors.0.error.code"), "E_NOT_FOUND");
+        assert_eq!(string(fetched, "errors.0.error.message"), unknown);
         assert_eq!(at(fetched, "results").as_array().unwrap().len(), 0);
     }
     // With no directory declared the image is readable and simply names no PDB.
-    assert!(matches!(at(ok(&replies[6]), "codeview"), Value::Null));
+    assert!(matches!(at(whole, "codeview"), Value::Null));
     assert_eq!(code(&replies[7]), "E_NOT_FOUND");
+    assert!(text(at(&replies[7], "result")).contains("the image names no PDB"));
+    assert_eq!(code(&replies[8]), "E_NOT_A_PE");
     assert!(!dir.0.join("cache").join(".negative").exists());
 }
 

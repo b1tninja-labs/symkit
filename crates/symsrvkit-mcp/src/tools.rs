@@ -489,7 +489,20 @@ fn describe(data: &[u8]) -> Result<Value, Fail> {
     let info = pe::read(data).map_err(not_a_pe)?;
     let summary = pe::debug_summary(data).map_err(not_a_pe)?;
     let mut warnings = Vec::new();
-    let codeview = match info.codeview {
+    // `None` for `reproducible` and `record` alike means not known or not there; the flag says which.
+    let (unreadable, reproducible, record) = match info.debug {
+        pe::DebugData::Read {
+            reproducible,
+            codeview,
+        } => (false, Value::Bool(reproducible), codeview),
+        pe::DebugData::Unreadable => {
+            warnings.push(s(
+                "debug data unreadable: whether the image is reproducible or names a PDB is unknown",
+            ));
+            (true, Value::Null, None)
+        }
+    };
+    let codeview = match record {
         None => Value::Null,
         Some(record) => {
             let path = String::from_utf8_lossy(record.path);
@@ -513,7 +526,7 @@ fn describe(data: &[u8]) -> Result<Value, Fail> {
             out
         }
     };
-    if summary.entries.len() > MAX_LIST {
+    if summary.entries.as_ref().is_some_and(|e| e.len() > MAX_LIST) {
         warnings.push(s("the debug entry list is truncated"));
     }
     let entry = |&(kind, size): &(u32, u32)| {
@@ -522,17 +535,18 @@ fn describe(data: &[u8]) -> Result<Value, Fail> {
             ("size", int(u64::from(size))),
         ])
     };
+    let entries = summary.entries.map_or(Value::Null, |entries| {
+        Value::Array(entries.iter().take(MAX_LIST).map(entry).collect())
+    });
     Ok(obj([
         ("machine", s(machine(summary.machine))),
         ("pe_id", s(info.id().map_err(not_a_pe)?.as_str())),
         ("time_date_stamp", int(u64::from(info.time_date_stamp))),
         ("size_of_image", int(u64::from(info.size_of_image))),
-        ("reproducible", Value::Bool(info.reproducible)),
+        ("debug_directory_unreadable", Value::Bool(unreadable)),
+        ("reproducible", reproducible),
         ("codeview", codeview),
-        (
-            "debug_entries",
-            Value::Array(summary.entries.iter().take(MAX_LIST).map(entry).collect()),
-        ),
+        ("debug_entries", entries),
         ("warnings", Value::Array(warnings)),
     ]))
 }
@@ -594,9 +608,17 @@ fn pdb_info(server: &mut Server, args: &Value) -> Result<Value, Fail> {
 /// The PDB key an image names.
 fn pdb_key(data: &[u8]) -> Result<SymbolKey, Fail> {
     let info = pe::read(data).map_err(not_a_pe)?;
-    let record = info
-        .codeview
-        .ok_or(fail("E_NOT_FOUND", "the image names no PDB"))?;
+    let record = match info.debug {
+        pe::DebugData::Read { codeview, .. } => {
+            codeview.ok_or(fail("E_NOT_FOUND", "the image names no PDB"))?
+        }
+        pe::DebugData::Unreadable => {
+            return Err(fail(
+                "E_NOT_FOUND",
+                "debug data unreadable: the PDB the image names is unknown",
+            ));
+        }
+    };
     Ok(SymbolKey {
         file: record
             .pdb_file_name()
