@@ -58,6 +58,8 @@ For a request `(file, id)` after validation and canonicalisation:
 A **compressed** variant is attempted per upstream as `name`, then `name` with the last character replaced by `_`
 (`protocol.md` row 11). A `_` payload is expanded by a Rust cabinet reader (`own.cab`: the existing reader is the Python `cabread`, which has MSZIP and LZX;
 it is a port or a binding, not a dependency) with the member size cap lowered to the configured size cap, and the member name is not trusted: the expanded bytes are stored under the *requested* name.
+As built, the cabinet is held in memory and its one file is decoded a block at a time as the store writes it, and the
+expanded size is held to the lookup's byte budget as well as to the expansion cap.
 
 **Redirect mode versus proxy mode** (`server.mode`): in *proxy* mode symsrvkit returns the bytes with 200. In *redirect*
 mode, for a hit in a local index it answers `302` with `Location` set to the configured public base URL of that index
@@ -172,7 +174,19 @@ The `msdl` upstream is **off** unless `--upstream msdl` is passed, and only flag
 `--redirect-host`); no TOML file is read yet. Built 2026-12-21 and different from sections 4 and 5: there is no
 free-space check, eviction sweeper or worker pool (a thread per connection, up to a cap), only PDBs are fetched (a
 `name.pd_` cabinet is asked for after a 404 and expanded, `ROADMAP.md` `resolve.compressed`), and certificate revocation
-is not checked. The owner's existing cache
+is not checked.
+
+Also built (2026-12-23), for the HTTP server and for refusals:
+
+- Half of `max_connections` (at least one) may wait for the upstream at once, so that a slow upstream leaves the rest for
+  what is already held. A further request for a file not held here is answered `503` with `Retry-After`.
+- A connection over the cap is answered `503`; what it sends is then read for up to a second (at most 16 such
+  connections at once) before it is closed, so that the close does not reset the connection and lose the answer.
+- A download that fails verification, and a file found too large, are remembered in memory for the first negative TTL
+  and not downloaded again in that time. A size refusal holds only for a lookup that could spend no more bytes than the
+  one refused; `refresh: true` forgets both, and so does a restart.
+
+The owner's existing cache
 (`D:\temp\claude\s\783438191693\scratchpad\symcache`, filled by another agent) is not configured by default and is never
 written to; pointing a local index at it is a read-only operation.
 

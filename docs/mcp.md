@@ -204,7 +204,7 @@ The one tool most agents need: parse the binary, derive the PDB key, resolve it 
     "properties": { "results": {"type": "array", "items": {"$ref": "#/$defs/symbolRecord"}}, "budget": {"type": "object", "properties": {"requested": {"type": "integer"}, "network": {"type": "integer"}, "bytes": {"type": "integer"}}} } } }
 ```
 
-The whole request is capped at 16 MiB before it is parsed (so `binaries` of 8 MiB each cannot add up past that), `data_base64` is decoded into a bounded buffer, and the call has one wall-clock deadline and one byte budget (config; defaults 120 s, 512 MiB). `refresh: true` re-verifies a cached entry and clears a negative or rejected entry for that key before fetching; it is still bound by the rate limit. An item that would
+The whole request is capped at 16 MiB before it is parsed (so `binaries` of 8 MiB each cannot add up past that), `data_base64` is decoded into a bounded buffer, and the call has one wall-clock deadline and one byte budget (config; defaults 120 s, 512 MiB). The byte budget counts everything read from the upstream, downloads that are then refused or fail included, and an expanded compressed file counts at its own size and must fit in what is left. A file refused as too large is not downloaded again for a while by a call with no more bytes left than the refused one had. `refresh: true` re-verifies a cached entry and clears a negative, rejected or too-large entry for that key before fetching; it is still bound by the rate limit. An item that would
 exceed the budget returns `E_TOO_LARGE` for that item and the rest continue.
 
 ### `cache_stats`, `cache_evict`
@@ -335,6 +335,8 @@ before `initialize`.
   enabled one and the server is not read-only; otherwise they say `upstream_disabled`. A call has 120 s and 512 MiB; a
   record the upstream did not deliver carries `error` (`E_UPSTREAM_FAILED`, `E_RATE_LIMITED` with `retry_after_s`,
   `E_TOO_LARGE`, `E_INTEGRITY`). There is no daily request budget. `upstream_status` with `probe` sends nothing.
+- The byte budget is spent by every byte downloaded, kept or not; `budget.bytes` in the result reports that sum. A size
+  refusal is remembered in memory for the first negative TTL.
 - Added result members: `dry_run` on the two index mutations, `truncated` on `local_index_list`, `errors` and
   `upstream_disabled` on `fetch_symbols`.
 - Indexes added by `local_index_add` last as long as the process. Start-up indexes come from the configuration and need
