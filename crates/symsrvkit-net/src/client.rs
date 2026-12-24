@@ -122,6 +122,29 @@ fn resolve(host: &Host, port: u16, deadline: Instant) -> Result<Vec<SocketAddr>,
         .map_err(|_| HttpError::Resolve)
 }
 
+/// The longest an address may take to accept while another is still to be tried.
+const ATTEMPT: Duration = Duration::from_secs(5);
+
+/// The first of `addresses` that accepts a connection, tried in order. Each but the last gets an equal share of the
+/// time left, at most [`ATTEMPT`], so that a silent one leaves time for the rest; the last gets all that remains.
+fn dial<T>(
+    addresses: &[SocketAddr],
+    deadline: Instant,
+    mut connect: impl FnMut(&SocketAddr, Duration) -> io::Result<T>,
+) -> Result<T, HttpError> {
+    for (tried, address) in addresses.iter().enumerate() {
+        let remaining = left(deadline)?;
+        let timeout = match u32::try_from(addresses.len() - tried) {
+            Ok(1) => remaining,
+            untried => (remaining / untried.unwrap_or(u32::MAX)).min(ATTEMPT),
+        };
+        if let Ok(connected) = connect(address, timeout) {
+            return Ok(connected);
+        }
+    }
+    Err(HttpError::Connect)
+}
+
 /// The TLS stream, closed with `close_notify` when dropped (RFC 9112 section 9.8).
 struct Tls(TcpDriver<tlskit::tls::Client<Checker>>);
 
@@ -273,14 +296,7 @@ impl Client {
             AddressError::Refused(..) => HttpError::Address,
         })?;
         // Only the addresses just checked are used; the name is not resolved again.
-        let mut stream = None;
-        for address in &addresses {
-            if let Ok(connected) = TcpStream::connect_timeout(address, left(deadline)?) {
-                stream = Some(connected);
-                break;
-            }
-        }
-        let stream = stream.ok_or(HttpError::Connect)?;
+        let stream = dial(&addresses, deadline, TcpStream::connect_timeout)?;
         timing.connect = started.elapsed();
         let started = Instant::now();
         let (name, server_name) = match &url.host {
@@ -419,6 +435,47 @@ fn chunk_limits(cap: u64) -> ChunkedLimits {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn address(last: u8) -> SocketAddr {
+        SocketAddr::new(IpAddr::from([127, 0, 0, last]), 443)
+    }
+
+    /// Stands for an address that answers nothing: the attempt lasts as long as it is allowed to.
+    fn silent(timeout: Duration) -> io::Result<()> {
+        std::thread::sleep(timeout);
+        Err(io::ErrorKind::TimedOut.into())
+    }
+
+    #[test]
+    fn a_silent_address_leaves_time_for_the_next() {
+        let deadline = Instant::now() + Duration::from_millis(600);
+        let connected = dial(&[address(1), address(2)], deadline, |to, timeout| {
+            if *to == address(1) {
+                silent(timeout)
+            } else {
+                Ok(())
+            }
+        });
+        assert_eq!(connected, Ok(()));
+    }
+
+    #[test]
+    fn a_long_deadline_is_not_spent_on_one_address() {
+        let long = Duration::from_secs(300);
+        let mut given = Vec::new();
+        let none: Result<(), _> = dial(
+            &[address(1), address(2)],
+            Instant::now() + long,
+            |_, timeout| {
+                given.push(timeout);
+                Err(io::ErrorKind::TimedOut.into())
+            },
+        );
+        assert_eq!(none, Err(HttpError::Connect));
+        assert!(given[0] <= Duration::from_secs(5), "{given:?}");
+        // The last one has nothing to leave time for.
+        assert!(given[1] + Duration::from_secs(5) > long, "{given:?}");
+    }
 
     #[test]
     fn framing_allowance_covers_a_large_body_in_small_chunks() {
