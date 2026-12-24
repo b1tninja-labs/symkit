@@ -998,3 +998,30 @@ fn row_mcp_tools_client_config_offers_ghidra_the_server_where_case_matters() {
     assert!(advice.contains("case-sensitive"), "{advice}");
     assert!(advice.contains("!http://127.0.0.1:8053"), "{advice}");
 }
+
+/// With an upstream enabled the server's own fetch tools do contact it, and the notes must not say otherwise.
+#[test]
+fn row_mcp_tools_client_config_notes_the_enabled_upstream() {
+    let dir = Dir::new();
+    let advice = |config| {
+        let replies = session(config, &[tool("client_config", "{\"client\":\"windbg\"}")]);
+        text(at(ok(&replies[0]), "notes"))
+    };
+    let off = advice(dir.config());
+    assert!(off.contains("no upstream is contacted"), "{off}");
+
+    let mut config = dir.config();
+    config.upstream = Some(Arc::new(FakeUpstream::default()));
+    let on = advice(config);
+    assert!(!on.contains("no upstream is contacted"), "{on}");
+    assert!(on.contains("fetch_symbols"), "{on}");
+
+    let mut config = dir.config();
+    config.upstream = Some(Arc::new(FakeUpstream::default()));
+    config.read_only = true;
+    let read_only = advice(config);
+    assert!(
+        read_only.contains("no upstream is contacted"),
+        "{read_only}"
+    );
+}

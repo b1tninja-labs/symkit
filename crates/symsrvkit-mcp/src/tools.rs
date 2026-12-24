@@ -949,15 +949,17 @@ fn client_config(server: &Server, args: &Value) -> Result<Value, Fail> {
         ),
         _ => return Err(bad("client is windbg, ghidra or generic-http")),
     };
+    let note = if upstream(server).is_some() {
+        "The cache holds only what was put in it, and reading it contacts no host. This MCP server's fetch_symbols and find_pdb_for_binary may ask the enabled upstream and add files to it."
+    } else {
+        "The cache holds only what was put in it; no upstream is contacted."
+    };
     let mut out = obj([
         ("client", s(client)),
         ("text", s(text)),
         ("store_root", s(root.clone())),
         ("layout", s("one-tier")),
-        (
-            "notes",
-            texts(&["The cache holds only what was put in it; no upstream is contacted."]),
-        ),
+        ("notes", texts(&[note])),
         ("unconfirmed", texts(unconfirmed)),
     ]);
     if client == "windbg" {
