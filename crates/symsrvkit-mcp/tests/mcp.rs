@@ -968,3 +968,19 @@ fn row_mcp_tools_fetch_budget_counts_refused_downloads() {
     assert_eq!(string(fetched, "results.1.error.code"), "E_TOO_LARGE");
     assert_eq!(num(fetched, "budget.bytes"), size);
 }
+
+/// The advice names what has been built and read.
+#[test]
+fn row_mcp_tools_client_config_is_current() {
+    let dir = Dir::new();
+    let replies = session(
+        dir.config(),
+        &[
+            tool("client_config", "{\"client\":\"generic-http\"}"),
+            tool("client_config", "{\"client\":\"ghidra\"}"),
+        ],
+    );
+    assert!(string(ok(&replies[0]), "text").contains("symsrvkit serve"));
+    let ghidra = text(at(ok(&replies[1]), "unconfirmed"));
+    assert!(!ghidra.contains("no Ghidra source was read"), "{ghidra}");
+}

@@ -940,11 +940,11 @@ fn client_config(server: &Server, args: &Value) -> Result<Value, Fail> {
             "In the PDB symbol server settings, add store_root as a directory. The cache is one-tier.",
             &[
                 ids,
-                "the layout Ghidra expects (docs/protocol.md section 6); no Ghidra source was read",
+                "that Ghidra reading this directory finds every file: its 12.0.4 source asks for the recorded name and a lower-case age, while the cache lower-cases the name folder and upper-cases the age, so a case-sensitive file system can miss one (docs/sources.md); not tried",
             ],
         ),
         "generic-http" => (
-            "No HTTP symbol server is built yet. Read files from store_root as <file>/<id>/<file>.",
+            "Run `symsrvkit serve --cache <store_root>` and give the client http://127.0.0.1:8053 as its symbol server (--bind changes the address), or read files from store_root as <file>/<id>/<file>, the first folder in lower case.",
             &[ids],
         ),
         _ => return Err(bad("client is windbg, ghidra or generic-http")),
