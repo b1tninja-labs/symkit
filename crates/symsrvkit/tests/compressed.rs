@@ -341,6 +341,17 @@ fn row_resolve_compressed_hostile_cabinets_are_refused() {
         refused(&Temp::new(), &has, all, FetchError::Rejected);
     }
 
+    // The last block is damaged: by then the store has had a header that verifies, and still nothing is kept.
+    let mut late = cab.clone();
+    let last = late.len() - (2 + 5 + good.len() % (32 * 1024));
+    assert_eq!(&late[last..last + 2], b"CK");
+    late[last] = b'X';
+    let has = Has {
+        compressed: Some(late),
+        ..Has::default()
+    };
+    refused(&Temp::new(), &has, all, FetchError::Rejected);
+
     // A body that the connection cut short is a failure of the upstream, not a verdict on the file.
     let cut = Has {
         cut: true,
