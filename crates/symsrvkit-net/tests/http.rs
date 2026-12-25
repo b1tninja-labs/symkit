@@ -266,7 +266,6 @@ fn row_http_range() {
         "items=0-1",
         "bytes=5-1",
         "bytes=abc",
-        &format!("bytes={len}-"),
         "bytes=0-1\r\nRange: bytes=2-3",
         "bytes=0-1\r\nIf-Range: \"x\"",
     ] {
@@ -274,8 +273,27 @@ fn row_http_range() {
         assert_eq!(got.status, 200, "{range}");
         assert!(got.body == file, "{range}");
     }
-    let head = request(address, "HEAD", &url(), "Range: bytes=0-1\r\n");
-    assert_eq!(head.status, 200);
+    for range in [
+        &format!("bytes={len}-"),
+        &format!("bytes={}-{}", len + 1, len + 2),
+        "bytes=99999999999999999999-",
+        "bytes=-0",
+    ] {
+        let got = ranged(range);
+        assert_eq!(got.status, 416, "{range}");
+        assert!(
+            got.head
+                .contains(&format!("Content-Range: bytes */{len}\r\n")),
+            "{range}: {}",
+            got.head
+        );
+        assert!(got.body != file, "{range}");
+    }
+    // Range is for GET alone.
+    for range in ["bytes=0-1", &format!("bytes={len}-")] {
+        let head = request(address, "HEAD", &url(), &format!("Range: {range}\r\n"));
+        assert_eq!(head.status, 200, "{range}");
+    }
 }
 
 #[test]

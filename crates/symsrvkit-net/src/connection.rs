@@ -481,7 +481,15 @@ fn respond(
             Some(format!("bytes {start}-{end}/{size}")),
         ),
         // Every other Range is ignored, which RFC 9110 section 14.2 permits.
-        RangeOutcome::Full | RangeOutcome::Unsatisfiable => (200, 0, size, None),
+        RangeOutcome::Full => (200, 0, size, None),
+        // A valid range with nothing in it: RFC 9110 sections 14.2 and 15.5.17.
+        RangeOutcome::Unsatisfiable => {
+            let response = text(416)
+                .header("Accept-Ranges", "bytes")
+                .header("Content-Range", format!("bytes */{size}"));
+            conn.respond(close(response))?;
+            return Ok(None);
+        }
     };
     if content.file.seek(SeekFrom::Start(start)).is_err() {
         conn.respond(text(500).close())?;

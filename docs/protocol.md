@@ -63,7 +63,7 @@ The HTTP rows are **[C]** from the RFCs; which of them Microsoft's server actual
 | # | Statement | Tag |
 |---|---|---|
 | 16 | `HEAD` is `GET` without content: the server MUST NOT send content and SHOULD send the same header fields, and MAY omit fields only known while generating content. | [C] RFC 9110 §9.3.2 |
-| 17 | A server that supports ranges may ignore a `Range` header field; a 206 carries `Content-Range`. symsrvkit serves single byte ranges from a file it holds and ignores `Range` otherwise. | [C] RFC 9110 §14.2, §15.3.7 (206, confirmed by review 2026-12-20); `Content-Range` is defined in §14.4 |
+| 17 | A server that supports ranges may ignore a `Range` header field; a 206 carries `Content-Range`. symsrvkit serves single byte ranges from a file it holds, answers 416 with the length in `Content-Range` to a single unsatisfiable one, and ignores `Range` otherwise. | [C] RFC 9110 §14.2, §15.3.7 (206, confirmed by review 2026-12-20), §15.5.17 (416, read 2026-12-24); `Content-Range` is defined in §14.4 |
 | 18 | `404` says the origin found no current representation; it carries no promise of permanence. symsrvkit's negative cache is its own TTL, not a claim about the origin. | [C] RFC 9110 §15.5.5 |
 | 19 | Redirection is a 3xx with `Location`; 302 is "Found". A 404 is heuristically cacheable; heuristic freshness is a cache's own choice. | [C] RFC 9110 §15.4; RFC 9111 §4.2.2 |
 | 20 | The public server answers a `GET` for a file it has with 302 to a storage host; the host differs between files (`vsblobprodscussu5shard<N>.blob.core.windows.net`). | [M] 2026-12-21, `sources.md` |
