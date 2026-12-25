@@ -562,3 +562,59 @@ fn a_stale_download_is_removed_at_start_and_by_eviction() {
     store.evict(EvictRequest::default()).unwrap();
     assert!(!downloads.join("4242-1").exists() && downloads.join("notes").is_dir());
 }
+
+/// Keeps `file` from being deleted until the result is dropped.
+#[cfg(windows)]
+fn hold(file: &Path) -> File {
+    use std::os::windows::fs::OpenOptionsExt;
+    // FILE_SHARE_READ, without FILE_SHARE_DELETE.
+    fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(file)
+        .unwrap()
+}
+
+/// Without write permission on its folder a file cannot be deleted (unless the tests run as root).
+#[cfg(unix)]
+fn hold(file: &Path) -> impl Drop {
+    use std::os::unix::fs::PermissionsExt;
+    struct Restore(PathBuf);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+        }
+    }
+    let folder = file.parent().unwrap().to_path_buf();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+    Restore(folder)
+}
+
+#[test]
+fn a_file_that_cannot_be_deleted_is_skipped_and_counted() {
+    let temp = Temp::new();
+    let clock = FakeClock::new();
+    let store = open(&temp.0, &clock);
+    for name in ["a.pdb", "b.pdb", "c.pdb"] {
+        put(&store, &key(name, &id(1)), &pdb(&id(1), "x")).unwrap();
+        clock.advance(HOUR);
+    }
+    // The second in the order of eviction, so that there is one before it and one after.
+    let held = hold(&temp.0.join("b.pdb").join(id(1)).join("b.pdb"));
+    let done = store
+        .evict(EvictRequest {
+            max_bytes: Some(0),
+            ..EvictRequest::default()
+        })
+        .unwrap();
+    assert_eq!(
+        done.evicted,
+        [
+            format!("a.pdb/{}/a.pdb", id(1)),
+            format!("c.pdb/{}/c.pdb", id(1))
+        ]
+    );
+    assert_eq!(done.failed, 1);
+    drop(held);
+    assert!(read(&store, &key("b.pdb", &id(1))).is_some());
+}

@@ -780,7 +780,7 @@ fn cache_evict(server: &Server, args: &Value) -> Result<Value, Fail> {
             "say what to evict: max_bytes, older_than_days or a clear_ flag",
         ));
     }
-    let (mut number, mut bytes) = (0, 0_u64);
+    let (mut number, mut bytes, mut failed) = (0, 0_u64, 0);
     if max_bytes.is_some() || older_than.is_some() {
         let request = EvictRequest {
             max_bytes,
@@ -790,6 +790,7 @@ fn cache_evict(server: &Server, args: &Value) -> Result<Value, Fail> {
         let report = server.store.evict(request).map_err(store_fail)?;
         number += report.evicted.len();
         bytes = report.bytes;
+        failed = report.failed;
     }
     if negative {
         number += server
@@ -807,6 +808,7 @@ fn cache_evict(server: &Server, args: &Value) -> Result<Value, Fail> {
         ("would_remove", count(number)),
         ("removed", count(if dry_run { 0 } else { number })),
         ("bytes_freed", int(if dry_run { 0 } else { bytes })),
+        ("failed", count(failed)),
     ]))
 }
 

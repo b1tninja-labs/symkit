@@ -235,6 +235,8 @@ pub struct EvictReport {
     pub bytes: u64,
     /// Entries kept because a reader holds them.
     pub busy: usize,
+    /// Entries kept because they could not be deleted, for one that another program holds open.
+    pub failed: usize,
 }
 
 /// What fsck found and did.
@@ -917,9 +919,11 @@ impl Store {
     /// [`Store::fsck`] makes a record for every file that verifies, and so hands those files to eviction. Links are not
     /// followed.
     ///
+    /// A file that cannot be deleted is counted in [`EvictReport::failed`] and the rest go on.
+    ///
     /// # Errors
     ///
-    /// [`StoreError::Io`].
+    /// [`StoreError::Io`] when a file or a folder cannot be read.
     pub fn evict(&self, request: EvictRequest) -> Result<EvictReport, StoreError> {
         let mut entries = Vec::new();
         let mut total = 0_u64;
@@ -952,12 +956,18 @@ impl Store {
                 continue;
             }
             if !request.dry_run {
-                fs::remove_file(&file)?;
+                if fs::remove_file(&file).is_err() {
+                    report.failed += 1;
+                    continue;
+                }
                 let _ = fs::remove_dir(&dir);
                 if let Some(parent) = dir.parent() {
                     let _ = fs::remove_dir(parent);
                 }
-                let _ = fs::remove_file(self.inside(&Self::meta_path(&entry))?);
+                // A record left without its file is what `fsck` calls an orphan.
+                if let Ok(record) = self.inside(&Self::meta_path(&entry)) {
+                    let _ = fs::remove_file(record);
+                }
             }
             drop(pins);
             total = total.saturating_sub(size);
@@ -967,7 +977,8 @@ impl Store {
             }
         }
         if !request.dry_run {
-            self.sweep_rejected()?;
+            // What was deleted is reported even when the quarantine cannot be swept; the next sweep tries again.
+            let _ = self.sweep_rejected();
             self.sweep_temporaries();
         }
         Ok(report)

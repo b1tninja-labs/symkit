@@ -612,6 +612,7 @@ fn row_mcp_tools_mutating() {
     assert_eq!(code(&replies[12]), "E_BAD_ARGUMENT");
     assert_eq!(code(&replies[13]), "E_BAD_ARGUMENT");
     assert_eq!(num(ok(&replies[14]), "removed"), 1);
+    assert_eq!(num(ok(&replies[14]), "failed"), 0);
     assert_eq!(at(ok(&replies[15]), "found").as_bool(), Some(false));
     assert_eq!(code(&replies[16]), "E_BAD_ARGUMENT");
     assert!(dir.0.join("allowed/idx/sub/local.pdb").is_file());

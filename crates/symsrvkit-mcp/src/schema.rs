@@ -114,7 +114,7 @@ const TOOLS: &[(&str, Kind, &str, &str, &str)] = &[
 "properties":{"max_bytes":{"type":"integer","minimum":1},"older_than_days":{"type":"integer","minimum":1},
 "clear_negative":{"type":"boolean","default":false},"clear_rejected":{"type":"boolean","default":false},"dry_run":{"type":"boolean","default":true}},
 "anyOf":[{"required":["max_bytes"]},{"required":["older_than_days"]},{"required":["clear_negative"],"properties":{"clear_negative":{"const":true}}},{"required":["clear_rejected"],"properties":{"clear_rejected":{"const":true}}}]}"#,
-        r#"{"type":"object","properties":{"dry_run":{"type":"boolean"},"would_remove":{"type":"integer"},"removed":{"type":"integer"},"bytes_freed":{"type":"integer"}}}"#,
+        r#"{"type":"object","properties":{"dry_run":{"type":"boolean"},"would_remove":{"type":"integer"},"removed":{"type":"integer"},"bytes_freed":{"type":"integer"},"failed":{"type":"integer"}}}"#,
     ),
     (
         "local_index_add",
