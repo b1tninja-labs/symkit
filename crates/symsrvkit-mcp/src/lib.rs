@@ -1,6 +1,6 @@
 //! The symsrvkit MCP server over a byte stream: newline-delimited JSON-RPC 2.0, one message per line.
 //!
-//! **Unconfirmed**: no Model Context Protocol or JSON-RPC specification is served to this project, so the framing, the
+//! **Unconfirmed**: neither the Model Context Protocol nor the JSON-RPC specification has been checked, so the framing, the
 //! method names, the error numbers, the lifecycle, `structuredContent` and the tool annotations are written from memory,
 //! against revision 2025-06-18 as a proposal (owner question `own.mcp-rev`). See `docs/mcp.md`, "Implementation state".
 //!

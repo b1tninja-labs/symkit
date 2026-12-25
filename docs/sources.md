@@ -16,7 +16,7 @@ What was read, through what, and when. "Held" means `primarysource` serves it. T
 | `symbol-storage-format`, `symbol-store-folder-tree`, `microsoft-symbol-server-license-terms`, read again | `file.ptr`, `refs.ptr`, the tiers, section 1 of the terms | `primarysource` `msdocs`; read 2026-12-23 |
 | `file-system-references-and-symbol-files` | nothing: it is about 8.3 short file names inside symbol files, not about `file.ptr` or `refs.ptr` (those are `symbol-storage-format`) | `primarysource` `msdocs`; read 2026-12-23 |
 | `other-symbol-stores`, `using-a-symbol-server` | nothing yet | in `msdocs`; **not re-read** |
-| Model Context Protocol specification | JSON-RPC methods, stdio framing, tool annotations, structured output | **Not held, not read.** `docs/mcp.md` rests on memory for these. |
+| Model Context Protocol specification | JSON-RPC methods, stdio framing, tool annotations, structured output | Not held on 2026-12-20; `primarysource` `mcpspec` serves it since (seen 2026-12-25). **Not read**: `docs/mcp.md` rests on memory for these. |
 | Ghidra documentation (symbol server directory, PDB loader) | the layout Ghidra expects | **Read 2026-12-21 from the installed Ghidra 12.0.4 source** (section below). |
 | ECMA-335 portable PDB | managed PDBs | not read; out of the first release |
 
@@ -27,7 +27,7 @@ table above). Still true when run: no `[MS-CAB]` in `openspecs`; no RSDS record 
 string was not found by the review either. No MCP specification or Ghidra page was found; the `ps-symbols` session is
 importing them and the status is unknown here.
 
-**Still to close** (M0): the MCP specification, Ghidra's help, the PDB id text form in a Microsoft source, the parts of
+**Still to close** (M0): reading the MCP specification (now served as `mcpspec`), Ghidra's help, the PDB id text form in a Microsoft source, the parts of
 the `_` naming rule that `protocol.md` row 11 leaves open, `pingme.txt` in Microsoft's tools, the public server's redirect
 and user-agent behaviour, and measurements against the owner's `symcache` (not read).
 ## Measurements that would also close rows
@@ -139,8 +139,8 @@ Every request was `GET`; no client sent `HEAD`, a `Range`, or a request for `pin
 `Accept-Encoding: gzip`, `X-TFS-FedAuthRedirect: Suppress`, `Accept: application/msfz0, */*;q=0.9`,
 `User-Agent: Microsoft-Symbol-Server/10.0.28000.2270`, `Connection: Keep-Alive`, `Cache-Control: no-cache`. Case was kept
 as in the image's debug directory (upper-case id, lower-case `vmwp.pdb`). symsrvkit ignored `Accept` and `Accept-Encoding`
-and served the plain PDB, which both clients accepted. A loopback `http` URL needed no TLS (promotes the `[U]` in
-`docs/protocol.md` section 6, which this pass did not edit). The probe order for a missing PDB is `.pdb`, `.pd_`, `file.ptr`.
+and served the plain PDB, which both clients accepted. A loopback `http` URL needed no TLS (`docs/protocol.md`
+section 6). The probe order for a missing PDB is `.pdb`, `.pd_`, `file.ptr`.
 
 Not done: step 3 (no downloads from the public server). `vmms.pdb` and `vmcompute.pdb` are already in the index, so no
 file was missing. Mismatches: the server has no request log (ROADMAP `cli.request-log`). `!lmi` printed "Cannot read Image

@@ -31,15 +31,14 @@ Two front ends (the HTTP symbol store and MCP) over one sans-I/O-leaning core. W
   before it sizes a loop (the discipline of the workspace's `pekit`, which already reads PE headers in Rust and is the first thing to check before `symsrvkit` writes a second PE reader: `own.pe-reuse`). They can be fuzzed without a socket.
 - `resolver` is the only place that knows the lookup order. Front ends call it and cannot reorder it.
 - `store`, `cache`, `upstream` sit behind small protocols so that the resolver is tested with fakes and a fake clock
-  (no sleeping, no network), as `docs/strategy.md` rule 2 requires.
+  (no sleeping, no network).
 - **Rust, no third-party dependency** (the workspace's first-party rule for the Rust protocol crates; the owner confirmed
-  Rust on 2026-12-20). The sockets live in one crate only. The server is blocking `std::net` with a bounded worker pool:
-  a loopback symbol server has a handful of clients, and a hand-written HTTP/1.1 reader to RFC 9112's framing rules with a
-  hard cap on header size is smaller than an async runtime. Whether to build on the sibling `httpkit` instead is
-  `own.http-base`. Planned crates (each created when its first row lands, not before): `symsrvkit` (the sans-I/O core: keys,
+  Rust on 2026-12-20). The sockets live in one crate only. The server is blocking `std::net` with a thread for each
+  connection, up to a cap: a loopback symbol server has a handful of clients. HTTP parsing and framing are the sibling
+  `httpkit`'s (`own.http-base`). Crates: `symsrvkit` (the sans-I/O core: keys,
   PE and PDB readers, store, resolver), `symsrvkit-net` (HTTP server and upstream client, the only crate that opens
-  sockets), `symsrvkit-mcp` (the MCP server over a byte-stream abstraction), `symsrvkit-cli` (the binary), and later `symsrvkit-py`
-  (a PyO3 binding for Python callers; `own.pybind`).
+  sockets), `symsrvkit-mcp` (the MCP server over a byte-stream abstraction), `symsrvkit-cli` (the binary), and, not yet created,
+  `symsrvkit-py` (a PyO3 binding for Python callers; `own.pybind`).
 
 ## 2. Lookup order
 
@@ -47,17 +46,15 @@ For a request `(file, id)` after validation and canonicalisation:
 
 1. **Negative cache** hit and not expired: answer 404 now (`source: negative-cache`). Skipped when the request is a
    `fetch_symbols` with `refresh: true`.
-2. **Local indexes**, in configured order. A hit is re-verified against its binding key on first use after the process
-   starts (the file is opened and the key re-read), and again whenever its size or mtime changed; size and mtime alone are
-   never trusted, since a same-size swap leaves both plausible. A stale entry is dropped and the search continues.
-3. **Cache** (the two-tier store under the cache root). Verified on write; trusted on read, with a periodic scrub.
+2. **Local indexes**, in configured order. Every hit is re-verified against its binding key (the file is opened and the
+   key re-read); size and mtime are never trusted, since a same-size swap leaves both plausible. A stale entry is dropped and the search continues.
+3. **Cache** (the one-tier store under the cache root). Verified on write and again on each read.
 4. **Upstreams**, in configured order, only if enabled and only through the single-flight gate (section 5). On success:
    expand if compressed, verify, write atomically, answer. On a 404 from every upstream: record a negative entry.
 5. Otherwise 404.
 
 A **compressed** variant is attempted per upstream as `name`, then `name` with the last character replaced by `_`
-(`protocol.md` row 11). A `_` payload is expanded by a Rust cabinet reader (`own.cab`: the existing reader is the Python `cabread`, which has MSZIP and LZX;
-it is a port or a binding, not a dependency) with the member size cap lowered to the configured size cap, and the member name is not trusted: the expanded bytes are stored under the *requested* name.
+(`protocol.md` row 11). A `_` payload is expanded by the sibling `cabkit` (`own.cab`), with the member size cap lowered to the configured size cap, and the member name is not trusted: the expanded bytes are stored under the *requested* name.
 As built, the cabinet is held in memory and its one file is decoded a block at a time as the store writes it, and the
 expanded size is held to the lookup's byte budget as well as to the expansion cap.
 
@@ -151,7 +148,7 @@ standing with the upstream; the model's context (prompt-injection surface).
 | Open proxy | Server bound to a non-loopback address | Bind loopback by default; a non-loopback bind needs an explicit option of the library; MCP over HTTP and its bearer token are not built | `sec.loopback` |
 | DNS rebinding | A web page reaches the loopback server through a rebound name | Validate `Host` and `Origin` against an allow-list on the HTTP server (MCP over HTTP is not built) | `sec.rebind` |
 | Cache poisoning | A hostile or compromised upstream, a middlebox, or a mislabelled file | HTTPS only for upstreams; verify the binding key; quarantine mismatches; never serve unverified | `sec.poison` |
-| Resource exhaustion | Huge files, slow clients, header floods, decompression bombs, millions of keys | Header and request-line caps, read timeouts, response size cap, `cabread` member size cap, bounded queues, bounded negative cache | `sec.limits` |
+| Resource exhaustion | Huge files, slow clients, header floods, decompression bombs, millions of keys | Header and request-line caps, read timeouts, response size cap, `cabkit` member size cap, bounded queues, bounded negative cache | `sec.limits` |
 | Zip-slip / name confusion | A cabinet member whose name is a path | The member name is ignored; bytes are stored under the requested name | `sec.cab` |
 | Prompt injection through data | A PDB path or upstream header text placed in a tool result | Data only in typed fields; no echo of upstream text into descriptions; lengths capped | `sec.inject` |
 | Credential leak | NTLM or tokens sent to a pointer target; the owner's address in a request | No `.ptr` following; no credentials on upstream requests; a generic user agent; the operator's identity is never put in a header | `sec.creds` |

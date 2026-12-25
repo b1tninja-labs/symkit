@@ -7,8 +7,8 @@ interface." The first consumers are Ghidra and the `hvworker` reverse-engineerin
 ## What it is
 
 A loopback server that answers the symbol-store request `/<file>/<id>/<file>` from, in order, local indexed PDB
-directories, an on-disk cache, and allow-listed upstreams (the public Microsoft server, disabled until its terms are
-read), writing through to the cache and verifying every file against the key it was asked for. The same core is exposed
+directories, an on-disk cache, and allow-listed upstreams (the public Microsoft server, off unless `--upstream msdl`
+is passed; its terms were read and the owner answered `own.terms` on 2026-12-21), writing through to the cache and verifying every file against the key it was asked for. The same core is exposed
 over MCP so that a model can say "find the PDB for this binary" and receive a verified answer with provenance, without
 ever supplying a URL.
 
@@ -29,7 +29,7 @@ non-goals table in [ROADMAP.md](ROADMAP.md).
    session when none does (a cabinet reader; a `pdbkit` once a real PDB has been examined).
 2. **MCP first in design, HTTP first in build order**: M1 codecs, M2 store, M3 HTTP, M4 MCP, then the upstream (M5). The
    upstream comes after MCP so that the MCP surface and every security row are exercised offline against local indexes,
-   and so that nothing contacts Microsoft before the terms are read.
+   and so that nothing contacted Microsoft before the terms were read.
 3. **Provenance on every answer** (`docs/mcp.md` §2.4).
 4. **No `[U]` row is built before its source is read or measured** (M0). The honest state of the protocol rows is in
    [docs/protocol.md](docs/protocol.md).

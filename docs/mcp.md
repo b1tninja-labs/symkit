@@ -4,7 +4,8 @@ symsrvkit speaks the Model Context Protocol so that a model or a reverse-enginee
 binary, and do we have it" without being given a URL to fetch. This is the part of the project the owner asked to be
 designed first; the HTTP symbol server is the other front end over the same core.
 
-**Source status.** `primarysource` serves no MCP specification (collections list, 2026-12-20). Everything below about the
+**Source status.** `primarysource` served no MCP specification on 2026-12-20; its `mcpspec` collection does now (seen
+2026-12-25), and nothing here has been checked against it yet. So everything below about the
 protocol itself (JSON-RPC 2.0, the method names, newline-delimited stdio framing, tool annotations, `structuredContent`)
 is `unconfirmed (from memory)`; the revision of the specification to target is owner question `own.mcp-rev`; the JSON codec is first-party (`own.json`), since the Rust crates take no third-party
 dependency. The tool
@@ -348,8 +349,8 @@ given a tool that reads PDB streams, which is out of scope here (`Non-goals`).
 `crates/symsrvkit-mcp` implements sections 2 to 6 over stdio. Its entry point is `symsrvkit_mcp::serve(config, input, output)`;
 `symsrvkit mcp` calls it.
 
-**Unconfirmed.** `primarysource` serves no MCP specification and no JSON-RPC specification (no `mcpspec` tools, and
-`primarysource collections` lists neither). All of the following is from memory, targeting revision 2025-06-18 as a
+**Unconfirmed.** The MCP specification is served (`primarysource` `mcpspec`) and has not been checked against this
+code; no JSON-RPC specification was looked for again. All of the following is from memory, targeting revision 2025-06-18 as a
 proposal until `own.mcp-rev` is answered: newline-delimited framing; `initialize`, `notifications/initialized`, `ping`,
 `tools/*`, `resources/*`, `prompts/*` and their parameter and result members; the capability object; error numbers
 -32700, -32600, -32601, -32602 and -32002; `structuredContent`, `isError`, `instructions` and the annotations; that an
