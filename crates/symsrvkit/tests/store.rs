@@ -537,3 +537,28 @@ fn eviction_deletes_only_what_the_store_wrote() {
     assert!(foreign.join("mine.pdb").is_file() && foreign.join("notes.txt").is_file());
     assert!(beside.is_file());
 }
+
+/// A process killed mid-download leaves its temporary directory behind; the next one to open the cache removes it.
+#[test]
+fn a_stale_download_is_removed_at_start_and_by_eviction() {
+    let temp = Temp::new();
+    let downloads = temp.0.join(".tmp");
+    let plant = |name: &str| {
+        fs::create_dir_all(downloads.join(name)).unwrap();
+        fs::write(downloads.join(name).join("a.pdb"), b"half").unwrap();
+    };
+    plant("4242-0");
+    // Not a name the store gives: it may be the owner's.
+    plant("notes");
+    let clock = FakeClock::new();
+    drop(open(&temp.0, &clock));
+    assert!(downloads.join("4242-0").is_dir(), "a day has not passed");
+    clock.advance(HOUR * 25);
+    let store = open(&temp.0, &clock);
+    assert!(!downloads.join("4242-0").exists() && downloads.join("notes").is_dir());
+
+    plant("4242-1");
+    clock.advance(HOUR * 25);
+    store.evict(EvictRequest::default()).unwrap();
+    assert!(!downloads.join("4242-1").exists() && downloads.join("notes").is_dir());
+}

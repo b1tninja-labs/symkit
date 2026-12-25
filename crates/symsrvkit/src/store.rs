@@ -355,7 +355,7 @@ pub struct Store {
 }
 
 impl Store {
-    /// Opens the cache at `root`, creating it.
+    /// Opens the cache at `root`, creating it, and removes the downloads a process left unfinished more than a day ago.
     ///
     /// # Errors
     ///
@@ -367,7 +367,7 @@ impl Store {
         reader: Arc<dyn BindingKeyReader>,
     ) -> Result<Self, StoreError> {
         fs::create_dir_all(root)?;
-        Ok(Self {
+        let store = Self {
             root: fs::canonicalize(root)?,
             config,
             clock,
@@ -377,6 +377,36 @@ impl Store {
             sequence: AtomicU64::new(0),
             refused: Mutex::default(),
             oversize: Mutex::default(),
+        };
+        store.sweep_temporaries();
+        Ok(store)
+    }
+
+    /// Removes the temporary directories of this store's own naming, `<process>-<number>`, that are more than a day
+    /// old. Best effort: one that cannot be removed waits for the next time.
+    fn sweep_temporaries(&self) {
+        let Ok(base) = self.inside(Path::new(TMP)) else {
+            return;
+        };
+        let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+        for temp in children(&base) {
+            let own = temp
+                .file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.split_once('-'))
+                .is_some_and(|(process, n)| number(process) && number(n));
+            if own && self.stale(&temp) {
+                let _ = fs::remove_dir_all(temp);
+            }
+        }
+    }
+
+    /// Whether a temporary directory is older than a day.
+    fn stale(&self, temp: &Path) -> bool {
+        fs::symlink_metadata(temp).is_ok_and(|m| {
+            !is_link(&m)
+                && m.modified()
+                    .is_ok_and(|at| self.clock.now().duration_since(at).is_ok_and(|a| a > DAY))
         })
     }
 
@@ -938,6 +968,7 @@ impl Store {
         }
         if !request.dry_run {
             self.sweep_rejected()?;
+            self.sweep_temporaries();
         }
         Ok(report)
     }
@@ -990,12 +1021,7 @@ impl Store {
         }
         self.remove_orphans(&mut report)?;
         for temp in children(&self.inside(Path::new(TMP))?) {
-            let stale = fs::symlink_metadata(&temp).is_ok_and(|m| {
-                !is_link(&m)
-                    && m.modified()
-                        .is_ok_and(|at| self.clock.now().duration_since(at).is_ok_and(|a| a > DAY))
-            });
-            if stale {
+            if self.stale(&temp) {
                 fs::remove_dir_all(temp)?;
                 report.temporaries += 1;
             }

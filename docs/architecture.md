@@ -89,7 +89,8 @@ There is no database. Negative entries are one small file each under `.negative/
 mtime as the sweep hint), and access times are the files' own atime-or-touched mtime recorded in `.meta/`. Eviction by
 least-recently-used walks `.meta/` once per sweep, which is acceptable at the sizes in question (hundreds of thousands
 of files) and avoids a SQLite dependency (`own.index-store` records the alternative). `.meta/*.json` is the recoverable
-truth, and `symsrvkit cache fsck` rebuilds the rest from the tree.
+truth. `Store::fsck` rebuilds it from the tree; no command runs it (`cache fsck` is not built). Opening the store, and
+an eviction, remove `.tmp/<process>-<number>` directories older than a day, which a killed process leaves behind.
 
 ## 4. Atomicity, integrity, quarantine
 
