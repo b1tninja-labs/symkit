@@ -484,7 +484,7 @@ fn machine(value: u16) -> String {
     }
 }
 
-/// The `8-4-4-4-12` text of the GUID, in the field order of `pdbkit::pdb::pdb_id` (unconfirmed, protocol row 7).
+/// The `8-4-4-4-12` text of the GUID, in the field order of `pdbkit::pdb::pdb_id` (measured, protocol row 7).
 fn guid_text(guid: [u8; 16]) -> Option<String> {
     let id = pdb::pdb_id(guid, 0).ok()?;
     let id = id.as_str();
@@ -968,7 +968,7 @@ fn client_config(server: &Server, args: &Value) -> Result<Value, Fail> {
     }
     let root = server.config.cache_root.display().to_string();
     let texts = |items: &[&str]| Value::Array(items.iter().map(|t| s(*t)).collect());
-    let ids = "the id text of a PDB and the case and padding of an image id (docs/protocol.md rows 6 to 8)";
+    let ids = "the case and padding of an image id (docs/protocol.md row 8)";
     let (text, unconfirmed): (&str, &[&str]) = match client {
         "windbg" => (
             "Set _NT_SYMBOL_PATH to symbol_path. It names the cache directory as a symbol store; no HTTP server is involved.",

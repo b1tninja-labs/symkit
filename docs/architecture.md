@@ -121,8 +121,9 @@ an eviction, remove `.tmp/<process>-<number>` directories older than a day, whic
   the same key await the same future, so a build farm asking for one PDB sixty times sends one upstream request. A
   failed fetch resolves every waiter with the same outcome and is removed from the map; a cancelled waiter does not
   cancel the fetch unless it was the last waiter.
-- **Global limits**: at most 4 upstream fetches in flight (configurable), one token bucket per upstream, a bounded wait
-  queue (beyond it, 503 with `Retry-After`; the MCP surface returns `E_RATE_LIMITED`).
+- **Global limits**: at most 4 upstream fetches in flight (configurable), one token bucket per upstream, a fetch with
+  no free slot waits until its deadline. The HTTP server lets half of its connections wait for the upstream (beyond that,
+  503 with `Retry-After`); the MCP surface returns `E_RATE_LIMITED` for a refused or timed-out wait.
 - Local-index and cache lookups take no lock; the only writes are the atomic rename and the small metadata files.
 - Eviction runs only when `cache_evict` asks for it (a background sweeper is **not built**). It never evicts an entry that
   has an in-flight reader (a reference count held by the response streamer), deletes only files it has a `.meta/` record of,

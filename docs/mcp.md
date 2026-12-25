@@ -84,7 +84,7 @@ the shared object once and the tools without the copy. Every `inputSchema` root 
       "required": ["source", "verified", "checks"],
       "properties": {
         "source": { "enum": ["local", "cache", "upstream", "negative-cache", "none"] },
-        "index": { "type": "string", "description": "The local index root that held it, when source is local." },
+        "index": { "type": "string", "description": "The name of the local index that held it, when source is local." },
         "upstream": { "type": "string", "description": "The configured upstream name, never a URL taken from input." },
         "verified": { "type": "boolean" },
         "checks": { "type": "array", "items": { "enum": ["msf-magic", "binding-key-match", "pe-codeview-match", "size-cap", "cab-expanded"] } },
@@ -117,6 +117,8 @@ the shared object once and the tools without the copy. Every `inputSchema` root 
   }
 }
 ```
+
+`cab-expanded` is in the enum and is never reported: an expanded file carries the same checks as any other.
 
 ## 4. Tools
 
@@ -196,10 +198,13 @@ The one tool most agents need: parse the binary, derive the PDB key, resolve it 
   "description": "Parse a PE image's CodeView entry and resolve its PDB through the local indexes, the cache and, if fetch is true, the allow-listed upstreams.",
   "inputSchema": { "type": "object", "additionalProperties": false, "required": ["binary"],
     "properties": { "binary": {"$ref": "#/$defs/binaryRef"}, "fetch": {"type": "boolean", "default": true},
-                    "also_image": {"type": "boolean", "default": false, "description": "Also look the image itself up by pe_id in the local indexes and the cache; it is never fetched, whatever fetch says. Needs binary.path: the file name is half of the key."} } },
+                    "also_image": {"type": "boolean", "default": false, "description": "Also look the image itself up by pe_id in the local indexes and the cache; it is never fetched, whatever fetch says. Needs binary.path: the file name is half of the key. In effect never found: only PDBs are indexed or stored."} } },
   "outputSchema": { "type": "object", "required": ["pdb"],
     "properties": { "pdb": {"$ref": "#/$defs/symbolRecord"}, "image": {"$ref": "#/$defs/symbolRecord"}, "pe": {"type": "object"}, "upstream_disabled": {"type": "boolean"} } } }
 ```
+
+`also_image` adds an `image` record that in effect always says not found: a local index and the cache hold only files
+whose PDB binding key can be read, and an image has none.
 
 ### `fetch_symbols`
 
@@ -220,7 +225,7 @@ The one tool most agents need: parse the binary, derive the PDB key, resolve it 
       "upstream_disabled": {"type": "boolean"}, "budget": {"type": "object", "properties": {"requested": {"type": "integer"}, "network": {"type": "integer"}, "bytes": {"type": "integer"}}} } } }
 ```
 
-The whole request is capped at 16 MiB before it is parsed (so `binaries` of 8 MiB each cannot add up past that), `data_base64` is decoded into a bounded buffer, and the call has one wall-clock deadline and one byte budget (config; defaults 120 s, 512 MiB). The byte budget counts everything read from the upstream, downloads that are then refused or fail included, and an expanded compressed file counts at its own size and must fit in what is left. A file refused as too large is not downloaded again for a while by a call with no more bytes left than the refused one had. `refresh: true` re-verifies a cached entry and clears a negative, rejected or too-large entry for that key before fetching; it is still bound by the rate limit. An item that would
+The whole request is capped at 16 MiB before it is parsed (so `binaries` of 8 MiB each cannot add up past that), `data_base64` is decoded into a bounded buffer, and the call has one wall-clock deadline and one byte budget (config; defaults 120 s, 512 MiB). The byte budget counts everything read from the upstream, downloads that are then refused or fail included, and an expanded compressed file counts at its own size and must fit in what is left. A file refused as too large is not downloaded again for a while by a call with no more bytes left than the refused one had. `refresh: true` re-verifies a cached entry and clears a negative, rejected or too-large entry for that key before fetching; it is still bound by the rate limit, and is `E_DISABLED` under `--read-only-mcp`. An item that would
 exceed the budget returns `E_TOO_LARGE` for that item and the rest continue.
 
 ### `cache_stats`, `cache_evict`
@@ -248,7 +253,7 @@ exceed the budget returns `E_TOO_LARGE` for that item and the rest continue.
 
 ```json
 { "name": "local_index_add",
-  "description": "Index a directory of PDBs (and optionally images) under an allowed root by reading each file's binding key. Does not copy files.",
+  "description": "Index a directory of PDBs under an allowed root by reading each file's binding key. Does not copy files. Dry run by default; the index lasts as long as the server.",
   "inputSchema": {"type":"object","additionalProperties":false,"required":["dir"],
     "properties": {"dir": {"type":"string","maxLength":4096}, "name": {"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,31}$"},
                    "recursive": {"type":"boolean","default":true}, "max_files": {"type":"integer","default":200000,"maximum":2000000},
@@ -274,12 +279,15 @@ followed out of the root; a file whose binding key cannot be read is skipped and
 
 ```json
 { "name": "upstream_status",
-  "description": "The configured upstreams: name, allowed host, enabled, last success and failure, counters. With probe, one cheap request each.",
+  "description": "The configured upstreams: name, allowed host, enabled, requests sent. A probe sends nothing.",
   "inputSchema": {"type":"object","additionalProperties":false,"properties":{"probe":{"type":"boolean","default":false}}},
   "outputSchema": {"type":"object","properties":{"upstream_disabled":{"type":"boolean"},"upstreams":{"type":"array","items":{"type":"object",
     "properties":{"name":{"type":"string"},"host":{"type":"string"},"enabled":{"type":"boolean"},"user_agent":{"type":"string"},
                   "last_ok":{"type":"string","format":"date-time"},"last_error":{"type":"string","maxLength":200},"requests":{"type":"integer"},"negative_cached":{"type":"integer"}}}}}} }
 ```
+
+A probe is **not built**: `probe: true` sends nothing. `last_ok`, `last_error` and `negative_cached` are in the schema
+and are **not reported**.
 
 ### `client_config` (read-only, offline)
 
@@ -330,7 +338,10 @@ given a tool that reads PDB streams, which is out of scope here (`Non-goals`).
   2 s, with 4 in flight at once. There is no per-session bucket. A refused fetch is `E_RATE_LIMITED` with
   `retry_after_s`.
 - Mutating tools can be disabled wholesale with `--read-only-mcp`; they then return `E_DISABLED`.
-- Nothing is logged that a caller supplied other than the (validated) file name, the id and the outcome; `data_base64` is never logged. Any string from an HTTP request line, `Host`, `Origin` or `User-Agent` is logged escaped (control characters and non-ASCII as `\xNN`) and truncated to 200 bytes.
+- Standard error gets: one line for each tool call with the tool name and `ok` or the error code; a failed upstream
+  request with the upstream name, the host and why; with `--timing`, one line for each fetch with the file name, the id
+  and durations; and start-up errors, which may name the configured paths. No argument of a call is logged otherwise,
+  `data_base64` never, and the HTTP server keeps no request log.
 
 ## 8. Implementation state (2026-12-20)
 
@@ -354,8 +365,9 @@ before `initialize`.
   `E_TOO_LARGE`, `E_INTEGRITY`). There is no daily request budget. `upstream_status` with `probe` sends nothing.
 - The byte budget is spent by every byte downloaded, kept or not; `budget.bytes` in the result reports that sum. A size
   refusal is remembered in memory for the first negative TTL.
-- Added result members: `dry_run` on the two index mutations, `truncated` on `local_index_list`, `errors` and
-  `upstream_disabled` on `fetch_symbols`.
+- Added result members: `dry_run` on the two index mutations, `removed` on `local_index_remove`, `truncated` on
+  `local_index_list`, `errors` on `fetch_symbols`, `upstream_disabled` on `fetch_symbols`, `find_pdb_for_binary` and
+  `upstream_status`, and `failed` on `cache_evict`.
 - Indexes added by `local_index_add` last as long as the process. Start-up indexes come from the configuration and need
   not be under an allow-read root.
 - A tool path must be absolute. Hit and miss counters are those of the session. `symbol_lookup` hashes a local-index hit
