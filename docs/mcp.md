@@ -31,7 +31,8 @@ The server holds no per-session state that matters (the cache is the state), so 
    section 7.
 3. **Reads are free, network and writes are explicit.** `symbol_lookup`, `pdb_info`, `pe_debug_info`, `cache_stats`,
    `local_index_list` and `client_config` never touch the network and never write; `upstream_status` does not either unless `probe: true`, which sends one request to each enabled upstream's allow-listed host and writes nothing. `fetch_symbols` and
-   `find_pdb_for_binary` (with `fetch: true`) may contact an allow-listed upstream and write the cache. `cache_evict`,
+   `find_pdb_for_binary` (with `fetch: true`) may contact an allow-listed upstream and write the cache; either of the two,
+   unless the server is read-only, also records the access time of a cache hit, which eviction goes by. `cache_evict`,
    `local_index_add` and `local_index_remove` mutate state and default to `dry_run: true`.
 4. **Every answer carries provenance**: where it came from (`local`, `cache`, `upstream`, `negative-cache`), which checks
    passed, the size and the sha256. A tool never says "found" without saying how it knows.

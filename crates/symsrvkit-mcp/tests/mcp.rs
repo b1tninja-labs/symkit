@@ -1208,3 +1208,58 @@ fn an_index_that_overlaps_the_cache_is_refused() {
         assert_eq!(code(&reply), "E_BAD_ARGUMENT");
     }
 }
+
+#[test]
+fn a_fetch_tool_hit_records_the_access() {
+    let dir = Dir::new();
+    for name in ["items.pdb", "a.pdb", "offline.pdb", "read.pdb"] {
+        dir.cache_put(name, 1);
+    }
+    // Make every entry look unused since 1970.
+    for name in ["items.pdb", "a.pdb", "offline.pdb", "read.pdb"] {
+        let records = dir.0.join("cache").join(".meta").join(name);
+        let record = fs::read_dir(records).unwrap().next().unwrap().unwrap();
+        let text = fs::read_to_string(record.path()).unwrap();
+        let (before, _) = text.split_once("\"last_access\":").unwrap();
+        fs::write(record.path(), format!("{before}\"last_access\":1}}\n")).unwrap();
+    }
+    let item = |name: &str| {
+        let key = lookup(name, 1).1;
+        let arguments = parse(key.as_bytes());
+        text(at(&arguments, "arguments"))
+    };
+    let binary = |name: &[u8], fetch: bool| {
+        let data = base64(&image(1, name));
+        tool(
+            "find_pdb_for_binary",
+            &format!("{{\"binary\":{{\"data_base64\":\"{data}\"}},\"fetch\":{fetch}}}"),
+        )
+    };
+    let replies = session(
+        dir.config(),
+        &[
+            tool(
+                "fetch_symbols",
+                &format!("{{\"items\":[{}]}}", item("items.pdb")),
+            ),
+            binary(b"a.pdb", true),
+            binary(b"offline.pdb", false),
+            // A read-only tool writes nothing.
+            lookup("read.pdb", 1),
+            tool("cache_evict", "{\"older_than_days\":1,\"dry_run\":false}"),
+            lookup("items.pdb", 1),
+            lookup("a.pdb", 1),
+            lookup("offline.pdb", 1),
+            lookup("read.pdb", 1),
+        ],
+    );
+    assert_eq!(num(ok(&replies[4]), "removed"), 1);
+    for (reply, found) in replies[5..].iter().zip([true, true, true, false]) {
+        assert_eq!(
+            at(ok(reply), "found").as_bool(),
+            Some(found),
+            "{}",
+            text(reply)
+        );
+    }
+}

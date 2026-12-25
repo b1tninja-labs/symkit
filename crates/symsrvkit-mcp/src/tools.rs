@@ -175,12 +175,21 @@ impl Index for Shared {
     }
 }
 
-/// The cache as the resolver sees it: reading records nothing.
-struct Offline(Arc<Store>);
+/// The cache as the resolver sees it. A read-only tool writes nothing; a fetch tool records that an entry was used,
+/// so that eviction by least recent access keeps it.
+struct View {
+    store: Arc<Store>,
+    records_access: bool,
+}
 
-impl Cache for Offline {
+impl Cache for View {
     fn find(&self, key: &SymbolKey) -> Option<Found> {
-        self.0.peek(key).ok().flatten()
+        let found = if self.records_access {
+            self.store.get(key)
+        } else {
+            self.store.peek(key)
+        };
+        found.ok().flatten()
     }
 
     fn store(
@@ -189,35 +198,35 @@ impl Cache for Offline {
         content: &mut dyn Read,
         upstream: &str,
     ) -> Result<Found, StoreError> {
-        Cache::store(&*self.0, key, content, upstream)
+        Cache::store(&*self.store, key, content, upstream)
     }
 
     fn negative_until(&self, key: &SymbolKey) -> Option<SystemTime> {
-        self.0.negative_until(key)
+        self.store.negative_until(key)
     }
 
     fn record_miss(&self, key: &SymbolKey) -> Option<SystemTime> {
-        self.0.record_miss(key).ok()
+        self.store.record_miss(key).ok()
     }
 
     fn refused(&self, key: &SymbolKey) -> bool {
-        self.0.refused(key)
+        self.store.refused(key)
     }
 
     fn record_rejected(&self, key: &SymbolKey) {
-        self.0.record_rejected(key);
+        self.store.record_rejected(key);
     }
 
     fn too_large(&self, key: &SymbolKey, max_bytes: u64) -> bool {
-        self.0.too_large(key, max_bytes)
+        self.store.too_large(key, max_bytes)
     }
 
     fn record_too_large(&self, key: &SymbolKey, max_bytes: u64) {
-        self.0.record_too_large(key, max_bytes);
+        self.store.record_too_large(key, max_bytes);
     }
 
     fn clear_negative(&self, key: &SymbolKey) {
-        Cache::clear_negative(&*self.0, key);
+        Cache::clear_negative(&*self.store, key);
     }
 }
 
@@ -255,13 +264,17 @@ fn resolve_spending(
     key: &SymbolKey,
     refresh: bool,
     spend: Option<&mut Spend>,
+    records_access: bool,
 ) -> Answer {
     let indexes = server
         .indexes
         .iter()
         .map(|r| Box::new(Shared(Arc::clone(&r.index))) as Box<dyn Index>)
         .collect();
-    let cache = Box::new(Offline(Arc::clone(&server.store)));
+    let cache = Box::new(View {
+        store: Arc::clone(&server.store),
+        records_access: records_access && !server.config.read_only,
+    });
     let upstreams = spend
         .as_ref()
         .and_then(|_| upstream(server))
@@ -297,7 +310,7 @@ fn resolve_spending(
 }
 
 fn resolve(server: &mut Server, key: &SymbolKey, refresh: bool) -> Answer {
-    resolve_spending(server, key, refresh, None)
+    resolve_spending(server, key, refresh, None, false)
 }
 
 /// The `error` of a record whose upstream did not deliver.
@@ -634,7 +647,7 @@ fn find_pdb_for_binary(server: &mut Server, args: &Value) -> Result<Value, Fail>
     let key = pdb_key(&data)?;
     let pe = describe(&data)?;
     let mut spent = spend(server);
-    let answer = resolve_spending(server, &key, false, fetch.then_some(&mut spent));
+    let answer = resolve_spending(server, &key, false, fetch.then_some(&mut spent), true);
     let missing = answer.found.is_none();
     let mut out = obj([("pdb", record(&key, answer, true))]);
     if also_image {
@@ -706,7 +719,7 @@ fn fetch_symbols(server: &mut Server, args: &Value) -> Result<Value, Fail> {
     let results: Vec<Value> = keys
         .iter()
         .map(|(key, matched)| {
-            let answer = resolve_spending(server, key, refresh, Some(&mut spent));
+            let answer = resolve_spending(server, key, refresh, Some(&mut spent), true);
             record(key, answer, *matched)
         })
         .collect();
