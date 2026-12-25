@@ -8,8 +8,61 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: symsrvkit
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: symsrvkit
+      # The manifests take sibling crates from `../<repo>`, directly or through another sibling.
+      # cabkit and pdbkit are private: SIBLINGS_TOKEN needs read access to their contents.
+      - uses: actions/checkout@v4
+        with:
+          repository: b1tninja-labs/berkit
+          path: berkit
+      - uses: actions/checkout@v4
+        with:
+          repository: b1tninja-labs/certpath
+          path: certpath
+      - uses: actions/checkout@v4
+        with:
+          repository: b1tninja-labs/cryptokit
+          path: cryptokit
+      - uses: actions/checkout@v4
+        with:
+          repository: b1tninja-labs/httpkit
+          path: httpkit
+      - uses: actions/checkout@v4
+        with:
+          repository: b1tninja-labs/jsoncore
+          path: jsoncore
+      - uses: actions/checkout@v4
+        with:
+          repository: b1tninja-labs/pekit
+          path: pekit
+      - uses: actions/checkout@v4
+        with:
+          repository: b1tninja-labs/pemkit
+          path: pemkit
+      - uses: actions/checkout@v4
+        with:
+          repository: b1tninja-labs/tlskit
+          path: tlskit
+      - uses: actions/checkout@v4
+        with:
+          repository: b1tninja-labs/x509kit
+          path: x509kit
+      - uses: actions/checkout@v4
+        with:
+          repository: b1tninja-labs/cabkit
+          path: cabkit
+          token: ${{ secrets.SIBLINGS_TOKEN }}
+      - uses: actions/checkout@v4
+        with:
+          repository: b1tninja-labs/pdbkit
+          path: pdbkit
+          token: ${{ secrets.SIBLINGS_TOKEN }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -21,7 +74,61 @@ jobs:
           RUSTDOCFLAGS: -D warnings
   msrv:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: symsrvkit
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: symsrvkit
+      # The manifests take sibling crates from `../<repo>`, directly or through another sibling.
+      # cabkit and pdbkit are private: SIBLINGS_TOKEN needs read access to their contents.
+      - uses: actions/checkout@v4
+        with:
+          repository: b1tninja-labs/berkit
+          path: berkit
+      - uses: actions/checkout@v4
+        with:
+          repository: b1tninja-labs/certpath
+          path: certpath
+      - uses: actions/checkout@v4
+        with:
+          repository: b1tninja-labs/cryptokit
+          path: cryptokit
+      - uses: actions/checkout@v4
+        with:
+          repository: b1tninja-labs/httpkit
+          path: httpkit
+      - uses: actions/checkout@v4
+        with:
+          repository: b1tninja-labs/jsoncore
+          path: jsoncore
+      - uses: actions/checkout@v4
+        with:
+          repository: b1tninja-labs/pekit
+          path: pekit
+      - uses: actions/checkout@v4
+        with:
+          repository: b1tninja-labs/pemkit
+          path: pemkit
+      - uses: actions/checkout@v4
+        with:
+          repository: b1tninja-labs/tlskit
+          path: tlskit
+      - uses: actions/checkout@v4
+        with:
+          repository: b1tninja-labs/x509kit
+          path: x509kit
+      - uses: actions/checkout@v4
+        with:
+          repository: b1tninja-labs/cabkit
+          path: cabkit
+          token: ${{ secrets.SIBLINGS_TOKEN }}
+      - uses: actions/checkout@v4
+        with:
+          repository: b1tninja-labs/pdbkit
+          path: pdbkit
+          token: ${{ secrets.SIBLINGS_TOKEN }}
       - uses: dtolnay/rust-toolchain@1.85
-      - run: cargo test
+      # `+1.85` because rust-toolchain.toml says stable and overrides the default toolchain.
+      - run: cargo +1.85 test
