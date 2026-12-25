@@ -17,8 +17,18 @@ supplying a URL. The Microsoft upstream is off unless
 | [docs/protocol.md](docs/protocol.md) | the symbol-store protocol, every statement tagged confirmed or unconfirmed |
 | [docs/mcp.md](docs/mcp.md) | the MCP tools, resources, prompts and JSON schemas |
 | [docs/architecture.md](docs/architecture.md) | layers, lookup order, cache, concurrency, threat model |
-| [pdbkit](../pdbkit) | the key, PE and PDB code this server depends on (separate repository, `b1tninja-labs/pdbkit`) |
+| `pdbkit` | the key, PE and PDB code this server depends on (separate repository, `b1tninja-labs/pdbkit`, private) |
 | [docs/sources.md](docs/sources.md) | what was read, and what `primarysource` does not hold |
+
+## Build
+
+The manifests take sibling crates by path from `../<repository>`, directly or through another sibling, so these
+repositories of `b1tninja-labs` must be cloned beside this one:
+
+- public: `berkit`, `certpath`, `cryptokit`, `httpkit`, `jsoncore`, `pekit`, `pemkit`, `tlskit`, `x509kit`
+- private: `cabkit`, `pdbkit`
+
+Without access to the two private ones this repository cannot be built.
 
 ## Use
 
@@ -28,6 +38,9 @@ supplying a URL. The Microsoft upstream is off unless
     # fetch missing PDBs from Microsoft; accepts its symbol server license terms (docs/protocol.md section 7)
     cargo run -p symsrvkit-cli -- serve --cache <dir> --upstream msdl [--ca-bundle <pem file>]
     # add --timing for one line per upstream fetch on standard error: file name, id, time of each step
+
+`--upstream` needs trust anchors. Without `--ca-bundle` the CA bundle of Git for Windows at its default install path is
+used; where that file does not exist, `--ca-bundle <pem file>` is required.
 
 ## Develop
 
