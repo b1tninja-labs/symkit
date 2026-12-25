@@ -98,17 +98,16 @@ fn refuse(error: &Error) -> FetchError {
 /// a cabinet holding exactly one file. What only shows while decoding fails the read instead.
 pub fn expand<'a>(bytes: &'a [u8], limits: &CompressedLimits) -> Result<Expanded<'a>, FetchError> {
     let cap = usize::try_from(limits.max_expanded).unwrap_or(usize::MAX);
-    let cab_limits = Limits {
-        max_input: bytes.len(),
-        max_folders: 1,
-        max_files: 1,
-        max_member: cap,
-        max_output: cap,
-        // One member of one folder, and `max_output` already holds the whole folder to the cap.
-        max_total: cap,
-        max_window: MAX_LZX_WINDOW,
-        ..Limits::default()
-    };
+    // Field by field: `cabkit::Limits` is `#[non_exhaustive]`, so it cannot be written as a literal here.
+    let mut cab_limits = Limits::default();
+    cab_limits.max_input = bytes.len();
+    cab_limits.max_folders = 1;
+    cab_limits.max_files = 1;
+    cab_limits.max_member = cap;
+    cab_limits.max_output = cap;
+    // One member of one folder, and `max_output` already holds the whole folder to the cap.
+    cab_limits.max_total = cap;
+    cab_limits.max_window = MAX_LZX_WINDOW;
     let cabinet = Cabinet::parse(bytes, &cab_limits).map_err(|e| refuse(&e))?;
     let [file] = cabinet.files() else {
         return Err(FetchError::Rejected);
