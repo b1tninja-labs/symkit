@@ -194,7 +194,7 @@ The one tool most agents need: parse the binary, derive the PDB key, resolve it 
   "description": "Parse a PE image's CodeView entry and resolve its PDB through the local indexes, the cache and, if fetch is true, the allow-listed upstreams.",
   "inputSchema": { "type": "object", "additionalProperties": false, "required": ["binary"],
     "properties": { "binary": {"$ref": "#/$defs/binaryRef"}, "fetch": {"type": "boolean", "default": true},
-                    "also_image": {"type": "boolean", "default": false, "description": "Also resolve the image itself by pe_id (needs the image on an upstream)."} } },
+                    "also_image": {"type": "boolean", "default": false, "description": "Also look the image itself up by pe_id in the local indexes and the cache; it is never fetched, whatever fetch says. Needs binary.path: the file name is half of the key."} } },
   "outputSchema": { "type": "object", "required": ["pdb"],
     "properties": { "pdb": {"$ref": "#/$defs/symbolRecord"}, "image": {"$ref": "#/$defs/symbolRecord"}, "pe": {"type": "object"} } } }
 ```
