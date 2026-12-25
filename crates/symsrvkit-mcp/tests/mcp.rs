@@ -466,6 +466,92 @@ fn row_mcp_tools_offline() {
     assert_eq!(at(&replies[17], "error.code").as_i64(), Some(-32602));
 }
 
+/// `value` without the prose of its `description` members.
+fn without_descriptions(value: &Value) -> Value {
+    match value {
+        Value::Object(members) => Value::Object(
+            members
+                .iter()
+                .filter(|(k, v)| k != "description" || v.as_str().is_none())
+                .map(|(k, v)| (k.clone(), without_descriptions(v)))
+                .collect(),
+        ),
+        Value::Array(a) => Value::Array(a.iter().map(without_descriptions).collect()),
+        other => other.clone(),
+    }
+}
+
+/// Every `$ref` of `value` must be met by a definition of `root`, and each such definition must be the document's.
+fn assert_defs(value: &Value, root: &Value, defs: &Value) {
+    match value {
+        Value::Object(members) => {
+            for (k, v) in members {
+                if k == "$ref" {
+                    let name = v.as_str().unwrap().strip_prefix("#/$defs/").unwrap();
+                    let served = at(root, "$defs").get(name).unwrap();
+                    let documented = defs.get(name).unwrap();
+                    assert_eq!(
+                        text(&without_descriptions(served)),
+                        text(&without_descriptions(documented)),
+                        "$defs.{name}"
+                    );
+                    assert_defs(served, root, defs);
+                } else if k != "$defs" {
+                    assert_defs(v, root, defs);
+                }
+            }
+        }
+        Value::Array(a) => a.iter().for_each(|v| assert_defs(v, root, defs)),
+        _ => {}
+    }
+}
+
+/// The served schemas are those of `docs/mcp.md` sections 3 and 4, apart from the wording of descriptions.
+#[test]
+fn row_mcp_tools_schemas_match_the_document() {
+    let document = include_str!("../../../docs/mcp.md").replace("\r\n", "\n");
+    let blocks: Vec<Value> = document
+        .split("\n```json\n")
+        .skip(1)
+        .map(|b| parse(b.split("\n```").next().unwrap().as_bytes()))
+        .collect();
+    let defs = blocks.iter().find_map(|b| b.get("$defs")).unwrap();
+    let dir = Dir::new();
+    let listed = session(dir.config(), &[("tools/list", "{}".into())]);
+    let tools = at(&listed[0], "result.tools").as_array().unwrap();
+    assert_eq!(tools.len(), TOOL_NAMES.len());
+    for served in tools {
+        let name = string(served, "name");
+        let documented = blocks
+            .iter()
+            .find(|b| b.get("name").and_then(Value::as_str) == Some(name))
+            .unwrap_or_else(|| panic!("{name} is not in docs/mcp.md"));
+        for key in ["inputSchema", "outputSchema"] {
+            let schema = at(served, key);
+            assert_defs(schema, schema, defs);
+            // A tool the document gives no output schema is not held to one.
+            let Some(expected) = documented.get(key) else {
+                continue;
+            };
+            let Value::Object(members) = schema else {
+                panic!("{name} {key} is no object");
+            };
+            let own = Value::Object(
+                members
+                    .iter()
+                    .filter(|(k, _)| k != "$schema" && k != "$defs")
+                    .cloned()
+                    .collect(),
+            );
+            assert_eq!(
+                text(&without_descriptions(&own)),
+                text(&without_descriptions(expected)),
+                "{name} {key}"
+            );
+        }
+    }
+}
+
 #[test]
 fn row_mcp_tools_mutating() {
     let dir = Dir::new();

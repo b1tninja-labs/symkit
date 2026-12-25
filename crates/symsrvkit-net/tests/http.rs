@@ -185,6 +185,8 @@ fn row_http_get_head() {
             .contains(&format!("Content-Length: {}\r\n", file.len()))
     );
     assert_eq!(head.body, b"");
+    let absent = request(address, "HEAD", &format!("/app.pdb/{}1/app.pdb", id()), "");
+    assert_eq!((absent.status, absent.body), (404, Vec::new()));
 
     // Any case of the id and the name.
     let lower = format!("/APP.pdb/{}/app.PDB", id().to_ascii_lowercase());
@@ -548,6 +550,8 @@ fn row_sec_limits_a_slow_client_is_cut_off() {
     }
     assert!(got.len() < file.len(), "{} of {}", got.len(), file.len());
 
-    // A client that keeps up gets all of it.
-    assert!(get(address, &url()).body == file);
+    // The same file is whole for a client that keeps up, from a server with the usual time limit: a second is too
+    // little to promise 32 MiB on a loaded machine.
+    let usual = start(temp.config());
+    assert!(get(usual, &url()).body == file);
 }

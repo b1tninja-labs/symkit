@@ -101,7 +101,8 @@ the shared object once and the tools without the copy. Every `inputSchema` root 
         "relpath": { "type": "string", "description": "Path relative to the store root; never absolute." },
         "size": { "type": "integer", "minimum": 0 },
         "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
-        "provenance": { "$ref": "#/$defs/provenance" }
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "error": { "$ref": "#/$defs/error" }
       }
     },
     "error": {
@@ -196,7 +197,7 @@ The one tool most agents need: parse the binary, derive the PDB key, resolve it 
     "properties": { "binary": {"$ref": "#/$defs/binaryRef"}, "fetch": {"type": "boolean", "default": true},
                     "also_image": {"type": "boolean", "default": false, "description": "Also look the image itself up by pe_id in the local indexes and the cache; it is never fetched, whatever fetch says. Needs binary.path: the file name is half of the key."} } },
   "outputSchema": { "type": "object", "required": ["pdb"],
-    "properties": { "pdb": {"$ref": "#/$defs/symbolRecord"}, "image": {"$ref": "#/$defs/symbolRecord"}, "pe": {"type": "object"} } } }
+    "properties": { "pdb": {"$ref": "#/$defs/symbolRecord"}, "image": {"$ref": "#/$defs/symbolRecord"}, "pe": {"type": "object"}, "upstream_disabled": {"type": "boolean"} } } }
 ```
 
 ### `fetch_symbols`
@@ -213,7 +214,9 @@ The one tool most agents need: parse the binary, derive the PDB key, resolve it 
       "upstream": { "type": "string", "description": "A configured upstream name; default: all, in order." } },
     "anyOf": [ {"required": ["items"]}, {"required": ["binaries"]} ] },
   "outputSchema": { "type": "object", "required": ["results"],
-    "properties": { "results": {"type": "array", "items": {"$ref": "#/$defs/symbolRecord"}}, "budget": {"type": "object", "properties": {"requested": {"type": "integer"}, "network": {"type": "integer"}, "bytes": {"type": "integer"}}} } } }
+    "properties": { "results": {"type": "array", "items": {"$ref": "#/$defs/symbolRecord"}},
+      "errors": {"type": "array", "items": {"type": "object", "properties": {"binary": {"type": "integer"}, "error": {"$ref": "#/$defs/error"}}}},
+      "upstream_disabled": {"type": "boolean"}, "budget": {"type": "object", "properties": {"requested": {"type": "integer"}, "network": {"type": "integer"}, "bytes": {"type": "integer"}}} } } }
 ```
 
 The whole request is capped at 16 MiB before it is parsed (so `binaries` of 8 MiB each cannot add up past that), `data_base64` is decoded into a bounded buffer, and the call has one wall-clock deadline and one byte budget (config; defaults 120 s, 512 MiB). The byte budget counts everything read from the upstream, downloads that are then refused or fail included, and an expanded compressed file counts at its own size and must fit in what is left. A file refused as too large is not downloaded again for a while by a call with no more bytes left than the refused one had. `refresh: true` re-verifies a cached entry and clears a negative, rejected or too-large entry for that key before fetching; it is still bound by the rate limit. An item that would
@@ -249,13 +252,13 @@ exceed the budget returns `E_TOO_LARGE` for that item and the rest continue.
     "properties": {"dir": {"type":"string","maxLength":4096}, "name": {"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,31}$"},
                    "recursive": {"type":"boolean","default":true}, "max_files": {"type":"integer","default":200000,"maximum":2000000},
                    "dry_run": {"type":"boolean","default":true}}},
-  "outputSchema": {"type":"object","properties":{"name":{"type":"string"},"scanned":{"type":"integer"},"indexed":{"type":"integer"},"skipped":{"type":"integer"},"errors":{"type":"array","maxItems":100,"items":{"type":"string","maxLength":200}}}} }
+  "outputSchema": {"type":"object","properties":{"name":{"type":"string"},"dry_run":{"type":"boolean"},"scanned":{"type":"integer"},"indexed":{"type":"integer"},"skipped":{"type":"integer"},"errors":{"type":"array","maxItems":100,"items":{"type":"string","maxLength":200}}}} }
 ```
 
 ```json
 { "name": "local_index_list", "description": "Configured local indexes with entry counts and last scan time.",
   "inputSchema": {"type":"object","additionalProperties":false,"properties":{}},
-  "outputSchema": {"type":"object","properties":{"indexes":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"root":{"type":"string"},"entries":{"type":"integer"},"scanned_at":{"type":"string","format":"date-time"}}}}}} }
+  "outputSchema": {"type":"object","properties":{"truncated":{"type":"boolean"},"indexes":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"root":{"type":"string"},"entries":{"type":"integer"},"scanned_at":{"type":"string","format":"date-time"}}}}}} }
 ```
 
 ```json
@@ -272,7 +275,7 @@ followed out of the root; a file whose binding key cannot be read is skipped and
 { "name": "upstream_status",
   "description": "The configured upstreams: name, allowed host, enabled, last success and failure, counters. With probe, one cheap request each.",
   "inputSchema": {"type":"object","additionalProperties":false,"properties":{"probe":{"type":"boolean","default":false}}},
-  "outputSchema": {"type":"object","properties":{"upstreams":{"type":"array","items":{"type":"object",
+  "outputSchema": {"type":"object","properties":{"upstream_disabled":{"type":"boolean"},"upstreams":{"type":"array","items":{"type":"object",
     "properties":{"name":{"type":"string"},"host":{"type":"string"},"enabled":{"type":"boolean"},"user_agent":{"type":"string"},
                   "last_ok":{"type":"string","format":"date-time"},"last_error":{"type":"string","maxLength":200},"requests":{"type":"integer"},"negative_cached":{"type":"integer"}}}}}} }
 ```

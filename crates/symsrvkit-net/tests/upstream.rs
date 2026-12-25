@@ -406,7 +406,15 @@ fn row_up_redirect() {
     allowed.redirect_hosts = vec![format!("localhost:{}", storage.port)];
     let upstream = SymbolServer::new(allowed).unwrap();
     assert_eq!(fetch(&upstream, "a.pdb"), Ok(Some(b"stored".to_vec())));
-    assert!(storage.requests()[0].starts_with("GET /blob?sig=a%3Ab&x=1 HTTP/1.1\r\n"));
+    // The whole request: no credential, cookie or anything else from the first host goes with it.
+    assert_eq!(
+        storage.requests()[0],
+        format!(
+            "GET /blob?sig=a%3Ab&x=1 HTTP/1.1\r\nHost: localhost:{}\r\nUser-Agent: {USER_AGENT}\r\n\
+             Accept-Encoding: identity\r\nConnection: close\r\n\r\n",
+            storage.port
+        )
+    );
     assert_eq!(upstream.requests(), 2);
 
     // Not on the list: nothing is sent there.

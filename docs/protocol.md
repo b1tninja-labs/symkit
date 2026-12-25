@@ -67,11 +67,11 @@ The HTTP rows are **[C]** from the RFCs; which of them Microsoft's server actual
 | 18 | `404` says the origin found no current representation; it carries no promise of permanence. symsrvkit's negative cache is its own TTL, not a claim about the origin. | [C] RFC 9110 §15.5.5 |
 | 19 | Redirection is a 3xx with `Location`; 302 is "Found". A 404 is heuristically cacheable; heuristic freshness is a cache's own choice. | [C] RFC 9110 §15.4; RFC 9111 §4.2.2 |
 | 20 | The public server answers a `GET` for a file it has with 302 to a storage host; the host differs between files (`vsblobprodscussu5shard<N>.blob.core.windows.net`). | [M] 2026-12-21, `sources.md` |
-| 21 | Clients send `Microsoft-Symbol-Server/10.0.0.0` as `User-Agent`. | [U] (the task brief states it; no source read) |
+| 21 | Microsoft's clients send `Microsoft-Symbol-Server/<build>` as `User-Agent` (`symchk` and `cdb` 10.0.28000.2270). What the public server expects of a client is not known. | [M] 2026-12-22, `sources.md` |
 | 22 | The public server is not meant to be browsed in a web browser. | [U] |
 
-**symsrvkit policy:** upstream requests send `symsrvkit/<version>`, never a browser string; the server answered it (row 21 is
-still unconfirmed as to what it expects). A redirect from the upstream is followed only to a host on the allow-list (an
+**symsrvkit policy:** upstream requests send `symsrvkit/<version>`, never a browser string; the server answered it (what it expects
+is still not known, row 21). A redirect from the upstream is followed only to a host on the allow-list (an
 exact name, or one with one `#` per digit in the first label; scheme `https`; at most 3 hops; no credentials
 forwarded). The default list is the one measured storage host pattern, with one digit or two, and `--redirect-host` adds to it.
 

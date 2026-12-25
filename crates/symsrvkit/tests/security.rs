@@ -55,8 +55,8 @@ const REFUSED_WHEN_PUBLIC: &[&str] = &[
     "ff02::1",
 ];
 
-/// The address decision and the refusal of host-bearing names. The row stays open until a client applies the decision
-/// after resolving a name.
+/// The address decision and the refusal of host-bearing names. That a client applies the decision after resolving a
+/// name is `row_sec_ssrf_addresses_are_checked_before_connecting` in `symsrvkit-net`.
 #[test]
 fn row_sec_ssrf() {
     for refused in REFUSED_WHEN_PUBLIC {
