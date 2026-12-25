@@ -16,9 +16,9 @@ Schema and an optional output schema; a tool failure is a successful JSON-RPC re
 | Transport | Default | Notes |
 |---|---|---|
 | stdio | yes | `symsrvkit mcp` reads JSON-RPC messages on stdin and writes only protocol messages on stdout; logs go to stderr. A stray `println!` corrupts the session, so the MCP crate never uses the print macros and a lint (`clippy::print_stdout`) denies them there. |
-| streamable HTTP | no | `symsrvkit mcp --http 127.0.0.1:PORT`. A bearer token is **always** required (other local users and non-browser clients can reach a loopback port); loopback only unless `--bind-nonloopback` is also given. Validates the `Origin` header against an allow-list, rejects a request with a mismatched `Host` (DNS-rebinding defence), and rejects a browser-style request with no `Origin`. The same listener never also serves the symbol store: the store is a different port. |
+| streamable HTTP | **not built** | Design only (`ROADMAP.md` `mcp.http`): there is no `--http` option, no token and no `Origin` or `Host` check for MCP. The design: `symsrvkit mcp --http 127.0.0.1:PORT`. A bearer token is **always** required (other local users and non-browser clients can reach a loopback port); loopback only unless `--bind-nonloopback` is also given. Validates the `Origin` header against an allow-list, rejects a request with a mismatched `Host` (DNS-rebinding defence), and rejects a browser-style request with no `Origin`. The same listener never also serves the symbol store: the store is a different port. |
 
-The server holds no per-session state that matters (the cache is the state), so stdio and HTTP share one dispatcher.
+The server holds no per-session state that matters (the cache is the state), so stdio and, when it is built, HTTP can share one dispatcher.
 
 ## 2. Design rules
 
@@ -326,8 +326,9 @@ given a tool that reads PDB streams, which is out of scope here (`Non-goals`).
 - Tool results quote file names from PDB paths and upstream responses; those are data. The server marks them as such
   (they are only ever in typed fields, never in `description` text) so that an instruction planted in a PDB path is not
   presented as server prose.
-- A per-session and a global token bucket bound `fetch_symbols` (default 30 network fetches a minute, 4 in flight).
-  A refused call returns `E_RATE_LIMITED` with `retry_after_s`.
+- One token bucket for each upstream bounds what the fetch tools ask of it: a burst of 30 fetches, then one more every
+  2 s, with 4 in flight at once. There is no per-session bucket. A refused fetch is `E_RATE_LIMITED` with
+  `retry_after_s`.
 - Mutating tools can be disabled wholesale with `--read-only-mcp`; they then return `E_DISABLED`.
 - Nothing is logged that a caller supplied other than the (validated) file name, the id and the outcome; `data_base64` is never logged. Any string from an HTTP request line, `Host`, `Origin` or `User-Agent` is logged escaped (control characters and non-ASCII as `\xNN`) and truncated to 200 bytes.
 
