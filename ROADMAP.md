@@ -85,7 +85,7 @@ its GitHub issue, so do not reword the start of a row that has an issue; edit af
 - M0 sources: the `[U]` rows closed by reading or measuring; the owner decisions below answered (no code)
 - M1 `keys`, PE CodeView reader and PDB binding-key reader, from synthesised buffers
 - M2 local store and cache with atomic writes, verification, quarantine, the resolver, the path and SSRF defences
-- M3 HTTP server: GET, HEAD, Range, negative cache, redirect mode
+- M3 HTTP server: GET, HEAD, Range, negative cache, redirect mode (not built)
 - M4 MCP over stdio: the tool set of `docs/mcp.md`, offline; the two fetch tools use the upstream when one is enabled
 - M5 allow-listed upstream pass-through with write-through caching and single flight (needs `own.terms` and `own.tls`)
 - M6 Ghidra and WinDbg integration evidence, streamable HTTP, eviction scheduling, the Python binding

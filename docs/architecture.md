@@ -7,7 +7,7 @@ Two front ends (the HTTP symbol store and MCP) over one sans-I/O-leaning core. W
 
 ```
   WinDbg / Ghidra / curl                      model / agent / IDE
-        | HTTP (loopback)                            | MCP (stdio or loopback HTTP)
+        | HTTP (loopback)                            | MCP (stdio; HTTP not built)
    +----v-----+                                +-----v-----+
    |  server  |                                |    mcp    |        front ends: parse, authorise, format
    +----+-----+                                +-----+-----+
@@ -18,7 +18,7 @@ Two front ends (the HTTP symbol store and MCP) over one sans-I/O-leaning core. W
           +------------------+     +--------------+
      +----v-----+         +----v-----+     +------v------+
      |  store   |         |  cache   |     |  upstream   |       ports with real implementations
-     | (indexes)|         | (2-tier) |     | (allow-list)|
+     | (indexes)|         | (1-tier) |     | (allow-list)|
      +----+-----+         +----+-----+     +------+------+
           +----------+---------+                  |
                +-----v-----+              +-------v--------+
@@ -61,7 +61,8 @@ it is a port or a binding, not a dependency) with the member size cap lowered to
 As built, the cabinet is held in memory and its one file is decoded a block at a time as the store writes it, and the
 expanded size is held to the lookup's byte budget as well as to the expansion cap.
 
-**Redirect mode versus proxy mode** (`server.mode`): in *proxy* mode symsrvkit returns the bytes with 200. In *redirect*
+**Redirect mode versus proxy mode** (`server.mode`). Redirect mode is **not built** (`http.redirect-mode`); the server
+always proxies. The design: in *proxy* mode symsrvkit returns the bytes with 200. In *redirect*
 mode, for a hit in a local index it answers `302` with `Location` set to the configured public base URL of that index
 (`own.redirect-base`), and never redirects to a file system path or to an upstream (a redirect to the upstream would
 make the client contact a host the operator did not allow-list from the client's network). Redirect mode needs an
@@ -73,7 +74,7 @@ Cache root `C/`:
 
 ```
 C/
-  000Admin/              # marker content, written only if the owner confirms the Ghidra layout (own.ghidra-layout)
+  000Admin/              # not written: marker content, only if the owner wants the Ghidra layout (own.ghidra-layout)
   <file lower-cased>/<ID upper-cased>/<file as first requested>      # one-tier
   .tmp/                  # same file system as the above, so the rename is atomic
   .rejected/<sha256>.<reason>   # failed integrity, kept 7 days for diagnosis, never served
@@ -97,10 +98,9 @@ an eviction, remove `.tmp/<process>-<number>` directories older than a day, whic
 - Download into `.tmp/<random>`, `flush` + `File::sync_all`, verify, then `std::fs::rename` into place. Verification happens on the
   temp file, so a reader never sees a partial or unverified file at a final path.
 - If the destination exists and is verified, the temp file is discarded (first writer wins; both are the same key).
-- Disk and bomb limits: a free-space check before a fetch starts and a quota on `.tmp/`; for a compressed (`_`) file the
-  expansion is capped by an output-size limit and an expansion-ratio limit, and expansion happens into `.tmp/` under the
-  same quota; `.rejected/` has a size cap as well as the 7-day expiry. The 2 GiB cap times 4 fetches in flight bounds the
-  worst case of plain files.
+- Disk and bomb limits: for a compressed (`_`) file the cabinet and the expanded size are capped, and expansion happens
+  into `.tmp/`; `.rejected/` has a size cap as well as the 7-day expiry. The 2 GiB cap times 4 fetches in flight bounds
+  the worst case of plain files. A free-space check, a quota on `.tmp/` and an expansion-ratio limit are **not built**.
 - Verification: size cap (default 2 GiB; the cap is checked against `Content-Length` and against bytes actually read, as a
   server may lie); MSF magic; PDBI GUID and age equal to the requested id (`protocol.md` rows 26 to 28). A file that
   passes the magic but fails the binding key moves to `.rejected/` and counts against the upstream's health.
@@ -110,11 +110,13 @@ an eviction, remove `.tmp/<process>-<number>` directories older than a day, whic
   recorded as a distinct reason (`age-newer`) and rejected in strict mode (default), so the policy is visible; whether to
   relax it is `own.age-policy`.
 - A non-PDB file (an image, `.dbg`) has no binding key to check for the PDB case; images are verified by the PE header's
-  `TimeDateStamp` and `SizeOfImage` against the id (`pe-codeview-match` is for the PDB-from-binary tool path).
+  `TimeDateStamp` and `SizeOfImage` against the id (`pe-codeview-match` is for the PDB-from-binary tool path). Image
+  verification is **not built**: only a PDB's binding key is read, so only PDBs can be stored.
 
 ## 5. Concurrency
 
-- One process. A fixed worker pool of OS threads (default 8) serves connections; the eviction sweeper is one more thread.
+- One process. A thread for each connection, up to a cap (32). A worker pool and an eviction sweeper thread are **not
+  built**.
 - **Single flight**: a map from canonical key to a shared in-flight record (a mutex-guarded slot and a condition variable; the engine is blocking threads, not async futures). The first miss for a key starts the fetch; later requests for
   the same key await the same future, so a build farm asking for one PDB sixty times sends one upstream request. A
   failed fetch resolves every waiter with the same outcome and is removed from the map; a cancelled waiter does not
@@ -122,7 +124,7 @@ an eviction, remove `.tmp/<process>-<number>` directories older than a day, whic
 - **Global limits**: at most 4 upstream fetches in flight (configurable), one token bucket per upstream, a bounded wait
   queue (beyond it, 503 with `Retry-After`; the MCP surface returns `E_RATE_LIMITED`).
 - Local-index and cache lookups take no lock; the only writes are the atomic rename and the small metadata files.
-- Eviction runs in the same process as a background task with the same single-flight discipline, never evicts an entry that
+- Eviction runs only when `cache_evict` asks for it (a background sweeper is **not built**). It never evicts an entry that
   has an in-flight reader (a reference count held by the response streamer), deletes only files it has a `.meta/` record of,
   and never touches local indexes (a cache folder and an index folder that overlap are refused).
 
@@ -132,7 +134,7 @@ an eviction, remove `.tmp/<process>-<number>` directories older than a day, whic
 |---|---|---|
 | Positive TTL | none | A key names immutable content (GUID plus age); it does not expire, only evicts. |
 | Negative TTL | 1 hour, with 24 hours after three consecutive 404s from every upstream | A symbol may be published later (a build's symbols can lag its binaries), so a negative answer is a cache of "not yet", not "never". RFC 9111 §4.2.2 allows a cache its own heuristic; this is symsrvkit's. The values are `own.neg-ttl`. |
-| Size cap | 20 GiB | Evict least-recently-accessed first when above the cap, down to 90 percent. |
+| Size cap | 20 GiB (reported only) | Automatic eviction is **not built**. `cache_evict` with `max_bytes` evicts least recently accessed first, down to 90 percent of the value given. |
 | Age cap | none | `cache_evict older_than_days` on demand; a scheduled age cap is a row, not a default. |
 | Upstream 5xx/timeouts | not negative-cached | Counted; three in a row trip a 60-second circuit breaker per upstream. A fetch that runs out of time after waiting longer for an in-flight slot than it then had is not counted, and is answered as rate limited. |
 
@@ -145,15 +147,15 @@ standing with the upstream; the model's context (prompt-injection surface).
 |---|---|---|---|
 | Path traversal | `file` or `id` containing `..`, `/`, `\`, drive letters, `:` (an NTFS alternate data stream), trailing dot or space, reserved device names (`CON`, `NUL`) | Validate against a closed pattern before any path is built; build the path from validated parts; resolve and assert the result is inside the root; refuse symlinks and reparse points that leave the root | `sec.path` |
 | SSRF | A model or HTTP client makes the server fetch an attacker-chosen URL, or a `.ptr` or redirect points inward (`169.254.169.254`, `127.0.0.1`, UNC) | No input names a host; upstreams are configuration; redirects are followed only to an allow-listed host on `https`, at most 3 hops; after DNS resolution the address is refused if loopback, link-local, private or multicast unless the upstream is configured as local; `.ptr` is never followed | `sec.ssrf` |
-| Open proxy | Server bound to a non-loopback address | Bind loopback by default; a non-loopback bind needs an explicit flag and, for MCP over HTTP, a bearer token | `sec.loopback` |
-| DNS rebinding | A web page reaches the loopback server through a rebound name | Validate `Host` and `Origin` against an allow-list on both HTTP surfaces | `sec.rebind` |
+| Open proxy | Server bound to a non-loopback address | Bind loopback by default; a non-loopback bind needs an explicit option of the library; MCP over HTTP and its bearer token are not built | `sec.loopback` |
+| DNS rebinding | A web page reaches the loopback server through a rebound name | Validate `Host` and `Origin` against an allow-list on the HTTP server (MCP over HTTP is not built) | `sec.rebind` |
 | Cache poisoning | A hostile or compromised upstream, a middlebox, or a mislabelled file | HTTPS only for upstreams; verify the binding key; quarantine mismatches; never serve unverified | `sec.poison` |
 | Resource exhaustion | Huge files, slow clients, header floods, decompression bombs, millions of keys | Header and request-line caps, read timeouts, response size cap, `cabread` member size cap, bounded queues, bounded negative cache | `sec.limits` |
 | Zip-slip / name confusion | A cabinet member whose name is a path | The member name is ignored; bytes are stored under the requested name | `sec.cab` |
 | Prompt injection through data | A PDB path or upstream header text placed in a tool result | Data only in typed fields; no echo of upstream text into descriptions; lengths capped | `sec.inject` |
 | Credential leak | NTLM or tokens sent to a pointer target; the owner's address in a request | No `.ptr` following; no credentials on upstream requests; a generic user agent; the operator's identity is never put in a header | `sec.creds` |
 | Information disclosure through errors | Absolute paths in errors | Errors carry store-relative paths only (operator-configured roots excepted, `mcp.md` section 2 rule 5) | `sec.errors` |
-| Terms-of-service breach | Bulk mirroring of the public server | Per-upstream rate limit, a request budget per day, no enumeration endpoint, `own.terms` gate | `own.terms` |
+| Terms-of-service breach | Bulk mirroring of the public server | Per-upstream rate limit, no enumeration endpoint, `own.terms` gate (a request budget per day is not built) | `own.terms` |
 
 Out of scope: a malicious local user (the cache directory is as trustworthy as its permissions), TLS interception on
 the operator's network, and the contents of a PDB being safe to parse in a debugger (symsrvkit reads only the binding key).

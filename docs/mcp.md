@@ -30,7 +30,7 @@ The server holds no per-session state that matters (the cache is the state), so 
    directory are normally in the first few KiB). Path checks are made on the opened handle, not on the string: see
    section 7.
 3. **Reads are free, network and writes are explicit.** `symbol_lookup`, `pdb_info`, `pe_debug_info`, `cache_stats`,
-   `local_index_list` and `client_config` never touch the network and never write; `upstream_status` does not either unless `probe: true`, which sends one request to each enabled upstream's allow-listed host and writes nothing. `fetch_symbols` and
+   `local_index_list`, `client_config` and `upstream_status` never touch the network and never write (a probe is not built: `probe: true` sends nothing). `fetch_symbols` and
    `find_pdb_for_binary` (with `fetch: true`) may contact an allow-listed upstream and write the cache; either of the two,
    unless the server is read-only, also records the access time of a cache hit, which eviction goes by. `cache_evict`,
    `local_index_add` and `local_index_remove` mutate state and default to `dry_run: true`.
@@ -242,7 +242,7 @@ exceed the budget returns `E_TOO_LARGE` for that item and the rest continue.
   "outputSchema": {"type":"object","properties":{"dry_run":{"type":"boolean"},"would_remove":{"type":"integer"},"removed":{"type":"integer"},"bytes_freed":{"type":"integer"},"failed":{"type":"integer"}}} }
 ```
 
-`cache_evict` never touches a local index: the cache folder and an index folder may not be the same or lie one in the other (at start and in `local_index_add`). It only deletes inside the cache root, and there only files the store recorded as it wrote them, so other files under the root stay. A file that cannot be deleted (another program holds it open) is left and counted in `failed`. Emptying the cache entirely is a CLI action, not a tool call (`max_bytes` has a minimum of 1).
+`cache_evict` never touches a local index: the cache folder and an index folder may not be the same or lie one in the other (at start and in `local_index_add`). It only deletes inside the cache root, and there only files the store recorded as it wrote them, so other files under the root stay. A file that cannot be deleted (another program holds it open) is left and counted in `failed`. No tool empties the cache entirely (`max_bytes` has a minimum of 1), and a CLI command for it is not built. Nothing evicts by itself: the 20 GiB size cap is only reported by `cache_stats`.
 
 ### `local_index_add`, `local_index_list`, `local_index_remove`
 
