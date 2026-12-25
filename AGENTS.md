@@ -16,8 +16,10 @@ Run these from this directory; all four must pass before a change is done.
 ## Read first
 
 `PLAN.md`, `ROADMAP.md` and `docs/protocol.md`. The symbol-store folder layout, pointer files and the license
-terms are in `primarysource` `msdocs` (read 2026-12-20); the id text form, the `_` naming, `pingme.txt` and the public
-server's redirect and user-agent behaviour are not: a statement tagged `[U]` in `docs/protocol.md` is
+terms are in `primarysource` `msdocs` (read 2026-12-20), and so are the names ending in `_` (`docs/protocol.md` row 11).
+Not there: the id text form (measured, rows 6 and 7), the rule that the `_` replaces the last character of the extension
+and what such a file holds (rows 11 and 12), `pingme.txt` in Microsoft's tools, and the public server's redirect and
+user-agent behaviour. A statement tagged `[U]` in `docs/protocol.md` is
 `unconfirmed (from memory)`, and a row anchored on one is not `[ok]` until the tag is promoted or a measurement is
 recorded in `docs/sources.md`. Do not fill the gap from memory.
 

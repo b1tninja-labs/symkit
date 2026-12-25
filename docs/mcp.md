@@ -163,8 +163,8 @@ range running off the end of the file). `pe_debug_info` then returns the headers
 `find_pdb_for_binary`, and `fetch_symbols` per item in `errors`, answer `E_NOT_FOUND` saying the debug data is
 unreadable, not that the image names no PDB.
 
-`E_NOT_A_PE` is the answer for every image the reader refuses, not only for bytes that are no PE at all: a file that ends
-inside a section, inconsistent debug data, or more debug entries than the cap. The same code is returned by
+`E_NOT_A_PE` is the answer for every image the reader refuses, not only for bytes that are no PE at all: an image with no
+sections, a file that ends inside a section, inconsistent debug data, or more debug entries than the cap. The same code is returned by
 `find_pdb_for_binary` and `fetch_symbols`.
 
 ### `pdb_info` (read-only, offline)
