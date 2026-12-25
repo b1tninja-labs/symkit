@@ -7,6 +7,8 @@ permissions:
   contents: read
 jobs:
   check:
+    # A fork's pull request gets no secrets, so it cannot check out the private siblings.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -14,52 +16,64 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           path: symsrvkit
       # The manifests take sibling crates from `../<repo>`, directly or through another sibling.
       # cabkit and pdbkit are private: SIBLINGS_TOKEN needs read access to their contents.
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           repository: b1tninja-labs/berkit
           path: berkit
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           repository: b1tninja-labs/certpath
           path: certpath
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           repository: b1tninja-labs/cryptokit
           path: cryptokit
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           repository: b1tninja-labs/httpkit
           path: httpkit
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           repository: b1tninja-labs/jsoncore
           path: jsoncore
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           repository: b1tninja-labs/pekit
           path: pekit
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           repository: b1tninja-labs/pemkit
           path: pemkit
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           repository: b1tninja-labs/tlskit
           path: tlskit
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           repository: b1tninja-labs/x509kit
           path: x509kit
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           repository: b1tninja-labs/cabkit
           path: cabkit
           token: ${{ secrets.SIBLINGS_TOKEN }}
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           repository: b1tninja-labs/pdbkit
           path: pdbkit
           token: ${{ secrets.SIBLINGS_TOKEN }}
@@ -73,6 +87,8 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
   msrv:
+    # A fork's pull request gets no secrets, so it cannot check out the private siblings.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -80,52 +96,64 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           path: symsrvkit
       # The manifests take sibling crates from `../<repo>`, directly or through another sibling.
       # cabkit and pdbkit are private: SIBLINGS_TOKEN needs read access to their contents.
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           repository: b1tninja-labs/berkit
           path: berkit
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           repository: b1tninja-labs/certpath
           path: certpath
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           repository: b1tninja-labs/cryptokit
           path: cryptokit
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           repository: b1tninja-labs/httpkit
           path: httpkit
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           repository: b1tninja-labs/jsoncore
           path: jsoncore
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           repository: b1tninja-labs/pekit
           path: pekit
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           repository: b1tninja-labs/pemkit
           path: pemkit
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           repository: b1tninja-labs/tlskit
           path: tlskit
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           repository: b1tninja-labs/x509kit
           path: x509kit
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           repository: b1tninja-labs/cabkit
           path: cabkit
           token: ${{ secrets.SIBLINGS_TOKEN }}
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           repository: b1tninja-labs/pdbkit
           path: pdbkit
           token: ${{ secrets.SIBLINGS_TOKEN }}
