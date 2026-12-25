@@ -29,7 +29,7 @@ use symsrvkit::binding::PdbKeyReader;
 use symsrvkit::flight::Flights;
 use symsrvkit::net::{AddressClass, LoopbackGuard, classify};
 use symsrvkit::resolver::SharedUpstream;
-use symsrvkit::store::{LocalIndex, Store, StoreError, SystemClock};
+use symsrvkit::store::{LocalIndex, Store, StoreError, SystemClock, check_apart};
 
 /// The port `docs/architecture.md` section 8 proposes.
 pub const DEFAULT_PORT: u16 = 8053;
@@ -207,6 +207,9 @@ impl Server {
             })
             .transpose()
             .map_err(BindError::Upstream)?;
+        for index in &config.indexes {
+            check_apart(&config.cache_root, &index.name, &index.root).map_err(BindError::Store)?;
+        }
         let reader = Arc::new(PdbKeyReader);
         let store = Store::open(
             &config.cache_root,

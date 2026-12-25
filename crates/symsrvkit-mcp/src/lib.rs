@@ -32,7 +32,9 @@ use jsoncore::{DuplicateKeys, EncodeOptions, Limits, Options, Value};
 use symsrvkit::binding::PdbKeyReader;
 use symsrvkit::flight::Flights;
 use symsrvkit::resolver::SharedUpstream;
-use symsrvkit::store::{Config as StoreConfig, LocalIndex, Store, StoreError, SystemClock};
+use symsrvkit::store::{
+    Config as StoreConfig, LocalIndex, Store, StoreError, SystemClock, check_apart,
+};
 
 use crate::text::{obj, s};
 
@@ -282,6 +284,9 @@ fn parse_options() -> Options {
 
 impl Server {
     fn open(config: Config) -> Result<Self, ServeError> {
+        for index in &config.indexes {
+            check_apart(&config.cache_root, &index.name, &index.root)?;
+        }
         let store = Store::open(
             &config.cache_root,
             StoreConfig::default(),

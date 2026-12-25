@@ -426,7 +426,7 @@ impl Resolver {
                 self.cache.record_rejected(key);
                 FetchError::Rejected
             }
-            StoreError::Io(_) | StoreError::Path => FetchError::Failed,
+            StoreError::Io(_) | StoreError::Path | StoreError::Overlap(_) => FetchError::Failed,
         })
     }
 

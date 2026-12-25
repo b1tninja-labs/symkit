@@ -1170,3 +1170,41 @@ fn row_mcp_tools_client_config_notes_the_enabled_upstream() {
         "{read_only}"
     );
 }
+
+#[test]
+fn an_index_that_overlaps_the_cache_is_refused() {
+    let dir = Dir::new();
+    let cache = dir.0.join("cache");
+    let inside = dir.file("cache/mine.pdb/notes.txt", b"notes");
+    // The same folder, one above the cache and one below it.
+    for root in [
+        cache.clone(),
+        dir.0.clone(),
+        inside.parent().unwrap().into(),
+    ] {
+        let mut config = dir.config();
+        config.indexes = vec![IndexConfig {
+            name: "mine".to_owned(),
+            root: root.clone(),
+        }];
+        let error = serve(config, Cursor::new(Vec::new()), Vec::new()).expect_err("served");
+        assert!(error.to_string().contains("overlap"), "{error}");
+    }
+
+    let mut config = dir.config();
+    config.cache_root = dir.0.join("allowed").join("cache");
+    dir.file("allowed/cache/sub/x.pdb", &pdb(1));
+    let add = |d: PathBuf| {
+        tool(
+            "local_index_add",
+            &format!("{{\"dir\":{},\"dry_run\":false}}", quoted(&d)),
+        )
+    };
+    let calls = [
+        add(dir.0.join("allowed")),
+        add(dir.0.join("allowed").join("cache").join("sub")),
+    ];
+    for reply in session(config, &calls) {
+        assert_eq!(code(&reply), "E_BAD_ARGUMENT");
+    }
+}

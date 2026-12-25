@@ -241,7 +241,7 @@ exceed the budget returns `E_TOO_LARGE` for that item and the rest continue.
   "outputSchema": {"type":"object","properties":{"dry_run":{"type":"boolean"},"would_remove":{"type":"integer"},"removed":{"type":"integer"},"bytes_freed":{"type":"integer"}}} }
 ```
 
-`cache_evict` never touches a local index; it only deletes inside the cache root. Emptying the cache entirely is a CLI action, not a tool call (`max_bytes` has a minimum of 1).
+`cache_evict` never touches a local index: the cache folder and an index folder may not be the same or lie one in the other (at start and in `local_index_add`). It only deletes inside the cache root, and there only files the store recorded as it wrote them, so other files under the root stay. Emptying the cache entirely is a CLI action, not a tool call (`max_bytes` has a minimum of 1).
 
 ### `local_index_add`, `local_index_list`, `local_index_remove`
 

@@ -17,7 +17,7 @@ use symsrvkit::resolver::{
 };
 use symsrvkit::store::{
     Config as StoreConfig, EvictRequest, LocalIndex, ScanOptions, Store, StoreError, SystemClock,
-    sha256_hex,
+    check_apart, sha256_hex,
 };
 
 use crate::paths::{self, PathError};
@@ -848,6 +848,10 @@ fn local_index_add(server: &mut Server, args: &Value) -> Result<Value, Fail> {
     // The handle is held for the whole scan.
     let allowed = paths::open(dir, &server.config.allow_read, true).map_err(path_fail)?;
     let name = name.map_or_else(|| derived_name(server, &allowed.path), str::to_owned);
+    check_apart(&server.config.cache_root, &name, &allowed.path).map_err(|e| match e {
+        StoreError::Overlap(_) => bad("the directory overlaps the cache"),
+        other => store_fail(other),
+    })?;
     let options = ScanOptions {
         max_file_bytes: StoreConfig::default().max_file_bytes,
         max_files: usize::try_from(max_files).unwrap_or(usize::MAX),

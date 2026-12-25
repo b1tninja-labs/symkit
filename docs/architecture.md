@@ -122,7 +122,8 @@ truth, and `symsrvkit cache fsck` rebuilds the rest from the tree.
   queue (beyond it, 503 with `Retry-After`; the MCP surface returns `E_RATE_LIMITED`).
 - Local-index and cache lookups take no lock; the only writes are the atomic rename and the small metadata files.
 - Eviction runs in the same process as a background task with the same single-flight discipline, never evicts an entry that
-  has an in-flight reader (a reference count held by the response streamer), and never touches local indexes.
+  has an in-flight reader (a reference count held by the response streamer), deletes only files it has a `.meta/` record of,
+  and never touches local indexes (a cache folder and an index folder that overlap are refused).
 
 ## 6. Cache policy
 

@@ -555,3 +555,15 @@ fn row_sec_limits_a_slow_client_is_cut_off() {
     let usual = start(temp.config());
     assert!(get(usual, &url()).body == file);
 }
+
+#[test]
+fn an_index_that_overlaps_the_cache_is_refused() {
+    let temp = Temp::new();
+    std::fs::create_dir_all(temp.cache().join("sub")).unwrap();
+    for root in [temp.cache(), temp.0.clone(), temp.cache().join("sub")] {
+        let mut config = temp.config();
+        config.indexes[0].root = root;
+        let error = Server::bind(config).err().expect("bound");
+        assert!(error.to_string().contains("overlap"), "{error}");
+    }
+}

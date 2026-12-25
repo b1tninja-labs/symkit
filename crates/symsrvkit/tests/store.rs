@@ -507,3 +507,33 @@ fn a_refusal_is_remembered_for_a_bounded_time() {
     store.clear_negative(&k).unwrap();
     assert!(!store.refused(&k));
 }
+
+/// `--cache` may point at a symbol store that is already there: only what this store recorded is evicted.
+#[test]
+fn eviction_deletes_only_what_the_store_wrote() {
+    let temp = Temp::new();
+    let clock = FakeClock::new();
+    let foreign = temp.0.join("mine.pdb").join(id(1));
+    fs::create_dir_all(&foreign).unwrap();
+    fs::write(foreign.join("mine.pdb"), pdb(&id(1), "theirs")).unwrap();
+    fs::write(foreign.join("notes.txt"), b"notes").unwrap();
+    let store = open(&temp.0, &clock);
+    let k = key("own.pdb", &id(1));
+    put(&store, &k, &pdb(&id(1), "own")).unwrap();
+    let beside = temp.0.join("own.pdb").join(id(1)).join("notes.txt");
+    fs::write(&beside, b"notes").unwrap();
+    // A verified file already there is not adopted by a later write of the same key.
+    let theirs = key("mine.pdb", &id(1));
+    put(&store, &theirs, &pdb(&id(1), "again")).unwrap();
+    drop(store.get(&theirs).unwrap());
+
+    let done = store
+        .evict(EvictRequest {
+            max_bytes: Some(0),
+            ..EvictRequest::default()
+        })
+        .unwrap();
+    assert_eq!(done.evicted, [format!("own.pdb/{}/own.pdb", id(1))]);
+    assert!(foreign.join("mine.pdb").is_file() && foreign.join("notes.txt").is_file());
+    assert!(beside.is_file());
+}

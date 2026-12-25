@@ -138,6 +138,8 @@ pub enum StoreError {
     TooLarge,
     /// The content failed verification and was quarantined.
     Rejected(Reason),
+    /// The cache folder and the folder of this local index are the same, or one holds the other.
+    Overlap(String),
     /// An I/O error.
     Io(io::Error),
 }
@@ -148,6 +150,9 @@ impl fmt::Display for StoreError {
             Self::Path => f.write_str("path refused"),
             Self::TooLarge => f.write_str("file is larger than the size cap"),
             Self::Rejected(reason) => write!(f, "file rejected: {}", reason.as_str()),
+            Self::Overlap(name) => {
+                write!(f, "the folders of the cache and of index {name} overlap")
+            }
             Self::Io(error) => write!(f, "i/o error: {}", error.kind()),
         }
     }
@@ -298,6 +303,43 @@ impl Drop for Temp {
     }
 }
 
+/// Refuses a local index whose folder is the cache folder, holds it or lies in it: eviction deletes in the one, and
+/// the other is promised to be read only. Call it before [`Store::open`] creates the cache.
+///
+/// # Errors
+///
+/// [`StoreError::Overlap`] with `name`, or [`StoreError::Io`] when a path cannot be resolved.
+pub fn check_apart(cache: &Path, name: &str, index: &Path) -> Result<(), StoreError> {
+    let (cache, index) = (resolved(cache)?, resolved(index)?);
+    if cache.starts_with(&index) || index.starts_with(&cache) {
+        return Err(StoreError::Overlap(name.to_owned()));
+    }
+    Ok(())
+}
+
+/// `path` with every link resolved as far as it exists; the rest is taken as written.
+fn resolved(path: &Path) -> io::Result<PathBuf> {
+    let path = std::path::absolute(path)?;
+    let mut at = path.as_path();
+    let mut missing = Vec::new();
+    loop {
+        match fs::canonicalize(at) {
+            Ok(mut found) => {
+                found.extend(missing.iter().rev());
+                return Ok(found);
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let (Some(parent), Some(name)) = (at.parent(), at.file_name()) else {
+                    return Err(e);
+                };
+                missing.push(name);
+                at = parent;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
 /// The cache under one root directory.
 pub struct Store {
     root: PathBuf,
@@ -399,6 +441,15 @@ impl Store {
     fn read_meta(&self, entry: &Path) -> Option<Meta> {
         let path = self.inside(&Self::meta_path(entry)).ok()?;
         Meta::from_json(&read_small(&path)?)
+    }
+
+    /// The record of `file` in `entry`, when it is the entry's own file (named as its folder is) at the recorded size.
+    fn record_of(&self, entry: &Path, file: &Path, size: u64) -> Option<Meta> {
+        let folder = entry.parent()?.to_str()?;
+        if !file.file_name()?.to_str()?.eq_ignore_ascii_case(folder) {
+            return None;
+        }
+        self.read_meta(entry).filter(|meta| meta.size == size)
     }
 
     fn check(&self, key: &SymbolKey, file: &mut File) -> Result<(), Reason> {
@@ -830,7 +881,11 @@ impl Store {
     }
 
     /// Evicts by age, then by least recent access down to 90 percent of the cap. Entries with a reader are kept.
-    /// Only the cache root is walked and links are not followed, so a local index is never touched.
+    ///
+    /// Only a file this store has a record of, at the recorded size, is counted against the cap or deleted, so other
+    /// files under the root (a symbol store that was already there, a note beside an entry) are left alone.
+    /// [`Store::fsck`] makes a record for every file that verifies, and so hands those files to eviction. Links are not
+    /// followed.
     ///
     /// # Errors
     ///
@@ -840,12 +895,11 @@ impl Store {
         let mut total = 0_u64;
         for (entry, file) in self.entries().0 {
             let m = fs::symlink_metadata(&file)?;
-            let accessed = self.read_meta(&entry).map_or_else(
-                || seconds(m.modified().unwrap_or(UNIX_EPOCH)),
-                |meta| meta.last_access,
-            );
+            let Some(meta) = self.record_of(&entry, &file, m.len()) else {
+                continue;
+            };
             total = total.saturating_add(m.len());
-            entries.push((accessed, entry, file, m.len()));
+            entries.push((meta.last_access, entry, file, m.len()));
         }
         entries.sort();
         let target = request
