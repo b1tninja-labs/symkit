@@ -125,7 +125,8 @@ impl Limits {
         }
     }
 
-    /// One fetch's place: the circuit is closed, a token is taken and a slot is free.
+    /// One fetch's place: the circuit is closed, a token is taken and a slot is free. A fetch that spent more of its
+    /// time waiting for the slot than it has left is marked, so that running out of time is not the server's fault.
     fn admit(self: &Arc<Self>, deadline: Instant) -> Result<Permit, FetchError> {
         if let Some(until) = lock(&self.breaker).open_until {
             let rest = until.saturating_duration_since(Instant::now());
@@ -136,31 +137,58 @@ impl Limits {
         lock(&self.bucket)
             .try_take()
             .map_err(FetchError::RateLimited)?;
+        let arrived = Instant::now();
+        let mut queued = false;
         let mut running = lock(&self.in_flight);
         while *running >= self.max_in_flight {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return Err(FetchError::RateLimited(Duration::from_secs(1)));
             }
+            queued = true;
             running = self
                 .freed
                 .wait_timeout(running, left)
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }
+        let left = deadline.saturating_duration_since(Instant::now());
+        // Woken with no time left: nothing is sent.
+        if queued && left.is_zero() {
+            self.freed.notify_one();
+            return Err(FetchError::RateLimited(Duration::from_secs(1)));
+        }
         *running += 1;
-        Ok(Permit(Arc::clone(self)))
+        Ok(Permit {
+            limits: Arc::clone(self),
+            starved_until: (queued && arrived.elapsed() > left).then_some(deadline),
+        })
     }
 }
 
+/// How long before its deadline a socket timeout may fire.
+const EARLY: Duration = Duration::from_millis(100);
+
 /// A slot in flight, held until the content has been read.
-struct Permit(Arc<Limits>);
+struct Permit {
+    limits: Arc<Limits>,
+    /// The deadline of a fetch that mostly waited for this slot.
+    starved_until: Option<Instant>,
+}
+
+impl Permit {
+    /// Whether a failure now was for want of time that the queue took, and says nothing about the server.
+    fn starved(&self) -> bool {
+        self.starved_until
+            .is_some_and(|deadline| Instant::now() + EARLY >= deadline)
+    }
+}
 
 impl Drop for Permit {
     fn drop(&mut self) {
-        let mut running = lock(&self.0.in_flight);
+        let mut running = lock(&self.limits.in_flight);
         *running = running.saturating_sub(1);
-        self.0.freed.notify_one();
+        self.limits.freed.notify_one();
     }
 }
 
@@ -232,9 +260,11 @@ impl Read for Body {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         let read = self.reply.read(buffer);
         match &read {
-            Ok(0) if !buffer.is_empty() => self.permit.0.succeeded(),
+            Ok(0) if !buffer.is_empty() => self.permit.limits.succeeded(),
             // Our own cap says nothing about the server's health.
-            Err(e) if e.kind() != io::ErrorKind::FileTooLarge => self.permit.0.failed(),
+            Err(e) if e.kind() != io::ErrorKind::FileTooLarge && !self.permit.starved() => {
+                self.permit.limits.failed();
+            }
             _ => {}
         }
         read
@@ -453,6 +483,9 @@ impl SymbolServer {
             Ok(None) => {
                 self.limits.succeeded();
                 Fetch::NotFound
+            }
+            Err(FetchError::Failed) if permit.starved() => {
+                Fetch::Failed(FetchError::RateLimited(Duration::from_secs(1)))
             }
             Err(why) => {
                 if why == FetchError::Failed {

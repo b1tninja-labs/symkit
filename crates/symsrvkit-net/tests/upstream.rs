@@ -929,3 +929,49 @@ fn msdl_redirect_hosts_are_numbered_shards_only() {
         assert!(follow(label).is_err(), "{label}");
     }
 }
+
+#[test]
+fn time_spent_queued_is_not_held_against_the_upstream() {
+    let body = pdb(GUID);
+    let answer = body.clone();
+    let fake = Fake::start(move |_| Answer::ok(&answer).after(Duration::from_secs(4)));
+    let mut limited = settings(&fake);
+    limited.max_in_flight = 3;
+    let upstream = SymbolServer::new(limited).unwrap();
+    let within = |seconds| {
+        let budget = Budget::new(Duration::from_secs(seconds), u64::MAX);
+        match upstream.fetch(&key("a.pdb"), &budget) {
+            Fetch::Body(mut content) => {
+                let mut bytes = Vec::new();
+                content
+                    .read_to_end(&mut bytes)
+                    .map(|_| ())
+                    .map_err(|_| FetchError::Failed)
+            }
+            Fetch::Failed(why) => Err(why),
+            Fetch::NotFound | Fetch::Skipped => panic!("not asked"),
+        }
+    };
+    std::thread::scope(|scope| {
+        let holders: Vec<_> = (0..3).map(|_| scope.spawn(|| within(30))).collect();
+        let started = Instant::now();
+        while fake.hits() < 3 && started.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(fake.hits(), 3);
+        // Each gets a slot when about a second of its five is left, and the server takes four.
+        let queued: Vec<_> = (0..3).map(|_| scope.spawn(|| within(5))).collect();
+        for holder in holders {
+            assert_eq!(holder.join().unwrap(), Ok(()));
+        }
+        for waiter in queued {
+            let outcome = waiter.join().unwrap();
+            assert!(
+                matches!(outcome, Err(FetchError::RateLimited(_))),
+                "{outcome:?}"
+            );
+        }
+    });
+    // Three failures in a row would have opened the circuit.
+    assert_eq!(within(30), Ok(()));
+}

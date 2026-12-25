@@ -133,7 +133,7 @@ truth, and `symsrvkit cache fsck` rebuilds the rest from the tree.
 | Negative TTL | 1 hour, with 24 hours after three consecutive 404s from every upstream | A symbol may be published later (a build's symbols can lag its binaries), so a negative answer is a cache of "not yet", not "never". RFC 9111 §4.2.2 allows a cache its own heuristic; this is symsrvkit's. The values are `own.neg-ttl`. |
 | Size cap | 20 GiB | Evict least-recently-accessed first when above the cap, down to 90 percent. |
 | Age cap | none | `cache_evict older_than_days` on demand; a scheduled age cap is a row, not a default. |
-| Upstream 5xx/timeouts | not negative-cached | Counted; three in a row trip a 60-second circuit breaker per upstream. |
+| Upstream 5xx/timeouts | not negative-cached | Counted; three in a row trip a 60-second circuit breaker per upstream. A fetch that runs out of time after waiting longer for an in-flight slot than it then had is not counted, and is answered as rate limited. |
 
 ## 7. Threat model
 
