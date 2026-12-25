@@ -17,9 +17,13 @@ use crate::trust::Anchors;
 /// The Microsoft public symbol server (`msdocs:microsoft-public-symbols`).
 pub const MSDL_BASE: &str = "https://msdl.microsoft.com/download/symbols";
 
-/// The hosts `msdl` redirected to when measured on 2026-12-21 (`docs/sources.md`): shards 21, 61, 66 and 85 of one
-/// set, `##` standing for the two digits. Another region would be refused, and named on standard error.
-pub const MSDL_REDIRECT_HOSTS: &[&str] = &["vsblobprodscussu5shard##.blob.core.windows.net"];
+/// The hosts `msdl` redirected to when measured (`docs/sources.md`): shards 21, 61, 66 and 85 of one set on
+/// 2026-12-21, and shard 5 on 2026-12-24, each `#` standing for one digit. Another region would be refused, and named on
+/// standard error.
+pub const MSDL_REDIRECT_HOSTS: &[&str] = &[
+    "vsblobprodscussu5shard#.blob.core.windows.net",
+    "vsblobprodscussu5shard##.blob.core.windows.net",
+];
 
 /// Names this program. What the public server expects of a client is unconfirmed (`docs/protocol.md` row 21).
 pub const USER_AGENT: &str = concat!("symsrvkit/", env!("CARGO_PKG_VERSION"));

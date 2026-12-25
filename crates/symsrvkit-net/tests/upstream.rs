@@ -10,11 +10,11 @@ use std::time::{Duration, Instant};
 
 use pdbkit::key::{FileName, SymbolId, SymbolKey};
 use pdbkit::pdb::{BIG_MAGIC, pdb_id};
-use symsrvkit::net::{HttpsUrl, Reach};
+use symsrvkit::net::{HttpsUrl, Reach, RedirectPolicy};
 use symsrvkit::resolver::{Budget, Fetch, FetchError, Upstream as _};
 use symsrvkit_net::client::{Client, HttpError};
 use symsrvkit_net::trust::{Anchors, Distrust};
-use symsrvkit_net::upstream::{Settings, SymbolServer, USER_AGENT};
+use symsrvkit_net::upstream::{MSDL_BASE, MSDL_REDIRECT_HOSTS, Settings, SymbolServer, USER_AGENT};
 use symsrvkit_net::{BindError, Config, Server};
 use tlskit::signer::EcdsaSigner;
 use tlskit::tls13_server::{self, ServerConfig};
@@ -897,5 +897,27 @@ fn row_up_slow_upstream_leaves_unasked_answers() {
     assert_eq!(fake.hits(), 4, "none of them sent a request");
     for waiting in slow {
         waiting.join().unwrap();
+    }
+}
+
+/// The default allow-list is the measured storage hosts: shards of one and of two digits, and nothing else.
+#[test]
+fn msdl_redirect_hosts_are_numbered_shards_only() {
+    let policy = RedirectPolicy::new(MSDL_REDIRECT_HOSTS.iter().copied()).unwrap();
+    let from = HttpsUrl::parse(MSDL_BASE).unwrap();
+    let follow = |label: &str| {
+        let to = format!("https://{label}.blob.core.windows.net/a");
+        policy.follow(&from, 302, &to, 0)
+    };
+    for label in ["vsblobprodscussu5shard5", "vsblobprodscussu5shard85"] {
+        assert!(follow(label).is_ok(), "{label}");
+    }
+    for label in [
+        "vsblobprodscussu5shard",
+        "vsblobprodscussu5shardx",
+        "vsblobprodscussu5shard123",
+        "vsblobprodscussu6shard5",
+    ] {
+        assert!(follow(label).is_err(), "{label}");
     }
 }
