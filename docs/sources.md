@@ -32,7 +32,7 @@ the `_` naming rule that `protocol.md` row 11 leaves open, `pingme.txt` in Micro
 and user-agent behaviour, and measurements against the owner's `symcache` (not read).
 ## Measurements that would also close rows
 
-The owner's other agent is populating `D:\temp\claude\s\783438191693\scratchpad\symcache` in a two-tier layout. Its
+The owner's other agent is populating a cache outside this repository (`symcache`) in a two-tier layout. Its
 directory names and a sample of its `refs`/`index2`-style files are evidence for the id and layout rows. They were
 **not** read or touched here, by instruction.
 
@@ -79,7 +79,7 @@ GUID and age, and the server returned 200 with 8712192 bytes; a second request w
 
 ## Read: Ghidra's PDB symbol server code (2026-12-21)
 
-Ghidra 12.0.4 PUBLIC, installed at `C:\ghidra_12.0.4_PUBLIC`, read-only, nothing executed. No `primarysource` collection
+Ghidra 12.0.4 PUBLIC, a local install, read-only, nothing executed. No `primarysource` collection
 holds Ghidra material (`msdocs` and `chm` not searched for it beyond the 2026-12-20 search). The cited files are
 `Ghidra/Features/PDB/lib/PDB-src.zip` (Java source, entries under `pdb/`), `docs/README_PDB.html` and
 `Ghidra/Configurations/Public_Release/data/PDB_SYMBOL_SERVER_URLS.pdburl`. Tag: [C] read in the cited file, [U] not

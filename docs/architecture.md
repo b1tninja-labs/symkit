@@ -165,11 +165,11 @@ first-party subset reader or replaced by flags only (`own.config`). Sketch:
 
 ```toml
 [server]       bind = "127.0.0.1:8053"  mode = "proxy"      # or "redirect"
-[store]        cache = "D:/symcache"   cache_max_bytes = 21474836480
-[[index]]      name = "private"        root = "D:/build/symbols"
+[store]        cache = "<cache dir>"   cache_max_bytes = 21474836480
+[[index]]      name = "private"        root = "<symbol dir>"
 [[upstream]]   name = "msdl"           base = "https://msdl.microsoft.com/download/symbols"
                hosts = ["msdl.microsoft.com"]   user_agent = "symsrvkit/0.1.0"   enabled = false
-[mcp]          allow_read = ["D:/build", "D:/targets"]   read_only = false
+[mcp]          allow_read = ["<build dir>", "<target dir>"]   read_only = false
 ```
 
 The `msdl` upstream is **off** unless `--upstream msdl` is passed, and only flags configure it (`--ca-bundle`,
@@ -189,7 +189,7 @@ Also built (2026-12-23), for the HTTP server and for refusals:
   one refused; `refresh: true` forgets both, and so does a restart.
 
 The owner's existing cache
-(`D:\temp\claude\s\783438191693\scratchpad\symcache`, filled by another agent) is not configured by default and is never
+(`symcache`, filled by another agent) is not configured by default and is never
 written to; pointing a local index at it is a read-only operation.
 
 ## 9. First run against Ghidra (owner steps, from `docs/sources.md`, Ghidra 12.0.4)
